@@ -16,6 +16,8 @@ def test_registry_has_all_tools():
         "run_test",
         "write_patch",
         "find_targets",
+        "run_tlc",
+        "run_z3",
         "scaffold_repro",
         "check_model_sanity",
     }
