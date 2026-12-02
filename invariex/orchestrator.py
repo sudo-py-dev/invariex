@@ -12,7 +12,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from .agent import Agent, PatchSpec, ReproSpec, build_agent
+from .agent import Agent, Lead, PatchSpec, ReproSpec, build_agent
 from .checker import format_schedule
 from .config import Settings
 from .models import Candidate, Finding, ImpactClass, Job, Phase
@@ -84,6 +84,8 @@ class Orchestrator:
             job.model_version,
             spec_module=spec_module,
             api_key=self.settings.anthropic_api_key,
+            max_revisions=self.settings.max_revisions,
+            max_leads=self.settings.max_leads,
         )
         targets = job.target_modules or [job.hint or "(whole repo)"]
         try:
@@ -103,20 +105,34 @@ class Orchestrator:
         job.iteration += 1
         job.calls_used += 1
         result = agent.investigate(target, job.hint)
-        ce = result.counterexample
+        # Revisions spend the same budget as agent calls.
+        job.calls_used += len(result.revisions)
+        leads = result.all_leads()
 
-        cand = Candidate(target=target, phase=Phase.CHECK)
-        if not ce or ce.get("ok") is not False:
-            cand.phase = Phase.DONE
+        if not leads:
+            cand = Candidate(target=target, phase=Phase.DONE)
             cand.description = f"No invariant violation found for {target}."
+            cand.model_revisions = len(result.revisions)
+            cand.revision_log = list(result.revisions)
             job.candidates.append(cand)
             self.store.save(job)
             return
 
-        # A counterexample is a lead. Record it, then try to prove it.
-        cand.phase = Phase.TRIAGE
+        over = max(0, len(leads) - self.settings.max_leads)
+        for lead in leads[: self.settings.max_leads]:
+            self._handle_lead(job, target, lead, result.revisions)
+        if over:
+            job.candidates[-1].proof_note += f" ({over} more counterexamples not examined)"
+            self.store.save(job)
+
+    def _handle_lead(self, job: Job, target: str, lead: Lead, revisions: list[dict]) -> None:
+        """Triage one counterexample: record the lead, prove it, then try the fix."""
+        ce = lead.counterexample
+        cand = Candidate(target=target, phase=Phase.TRIAGE)
         cand.counterexample = ce
-        cand.model_validation = result.validation or {"status": "unvalidated", "total": 0}
+        cand.model_revisions = len(revisions)
+        cand.revision_log = list(revisions)
+        cand.model_validation = lead.validation or {"status": "unvalidated", "total": 0}
         cand.description = ce.get("violated", "model counterexample")
         trace = ce.get("trace", [])
         if trace:
@@ -124,7 +140,9 @@ class Orchestrator:
         job.candidates.append(cand)
         self.store.save(job)
 
-        proven, test_path, patch_path = self._prove(job, cand, result.repro)
+        cand.phase = Phase.PROVE
+        self.store.save(job)
+        proven, test_path, _ = self._prove(job, cand, lead.repro)
         if not proven:
             # Still a lead: kept on the job for the report, never a finding.
             cand.phase = Phase.TRIAGE
@@ -134,12 +152,10 @@ class Orchestrator:
         cand.phase = Phase.FIX
         cand.proven = True
         cand.repro_test_path = test_path
-        cand.fix_verification = self._verify_fix(
-            job, cand, result.patch, repro_test=test_path or ""
-        )
+        cand.fix_verification = self._verify_fix(job, cand, lead.patch, repro_test=test_path or "")
         # A patch is attached to the finding only when it was actually verified.
         verified = cand.fix_verification.get("status") == "verified"
-        patch_path = result.patch.path if result.patch and verified else None
+        patch_path = lead.patch.path if lead.patch and verified else None
         cand.patch_path = patch_path
         cand.phase = Phase.DONE
         cand.impact = classify_impact(cand.description, job.hint)
@@ -161,6 +177,7 @@ class Orchestrator:
                 repro_runs=cand.repro_runs,
                 model_validation=cand.model_validation,
                 fix_verification=cand.fix_verification,
+                model_revisions=cand.model_revisions,
             )
         )
         self.store.save(job)
