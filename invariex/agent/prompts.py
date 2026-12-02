@@ -29,6 +29,9 @@ Your loop, per target module:
              lock), no_lost_write. Each has a failing and a fixed example in
              invariex/specs/inv_*.py. Run check_model_sanity on the result as always: a
              template whose keys no op touches is vacuous.
+0f. ASYNC - find_targets flags a check of shared state, an await, then a write to it
+             (asyncio, JS, Rust async) as async-check-act. Model it with
+             invariex/specs/async_toctou.py: each await is a point where another task runs.
 1. INTENT  - read the code, docs and the user's hint; write intended behavior
              as a small state-machine model (Spec + Model) with invariants.
 2. VALIDATE- before trusting the model, run run_differential to compare it with

@@ -29,6 +29,7 @@ BUILTIN_SPECS: dict[str, str] = {
     "inv_at_most_once": "invariex.specs.inv_at_most_once",
     "inv_check_act_lock": "invariex.specs.inv_check_act_lock",
     "inv_no_lost_write": "invariex.specs.inv_no_lost_write",
+    "async_toctou": "invariex.specs.async_toctou",
 }
 
 

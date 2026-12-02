@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from .asynccheck import analyze_c_like, analyze_python
 from .languages import for_extension
 from .lockdiscipline import analyze_source
 from .untrusted import reveal_hidden, scan
@@ -188,6 +189,16 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
         scored.append((10, h))
     if disc:
         t.signals["lock-discipline"] = len(disc)
+    ext = path.suffix.lower()
+    races = []
+    if not is_doc and ext == ".py":
+        races = analyze_python(text)
+    elif not is_doc and ext in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".rs"}:
+        races = analyze_c_like(text)
+    for r in races:
+        scored.append((10, Hit(r.write_line, "async-check-act", r.text()[:200])))
+    if races:
+        t.signals["async-check-act"] = len(races)
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or len(line) > 400:
@@ -211,6 +222,7 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
     weights = {k: v[0] for k, v in SIGNALS.items()}
     weights["guarded-by"] = 3
     n_disc = t.signals.pop("lock-discipline", 0)
+    weights["async-check-act"] = 8
     # Diminishing returns per kind (so 200 `.send(` calls do not outrank one real hazard),
     # and a bonus for files mixing several kinds of hazard.
     t.score = sum(weights[k] * min(c, 5) for k, c in t.signals.items())
