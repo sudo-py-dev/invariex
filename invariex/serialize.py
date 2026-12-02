@@ -56,6 +56,8 @@ def finding_from_dict(d: dict[str, Any]) -> Finding:
         model_validation=d.get("model_validation", {}),
         fix_verification=d.get("fix_verification", {}),
         model_revisions=d.get("model_revisions", 0),
+        schedule=d.get("schedule", ""),
+        trace=d.get("trace", []),
     )
 
 
