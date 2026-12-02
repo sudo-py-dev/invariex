@@ -103,6 +103,20 @@ def _cmd_targets(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_sanity(args: argparse.Namespace) -> int:
+    from .sanity import format_report, sanity_check
+    from .specs import load_model
+
+    try:
+        model = load_model(args.spec)
+    except (ImportError, ValueError) as e:
+        print(f"cannot load spec: {e}", file=sys.stderr)
+        return 2
+    rep = sanity_check(model)
+    print(format_report(rep))
+    return 1 if rep.issues else 0
+
+
 def _cmd_specs(_: argparse.Namespace) -> int:
     from .specs import BUILTIN_SPECS, list_specs
 
@@ -203,6 +217,10 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--include-tests", action="store_true")
     t.add_argument("--json", action="store_true")
     t.set_defaults(func=_cmd_targets)
+
+    sn = sub.add_parser("sanity", help="vacuity and mutation checks on a model")
+    sn.add_argument("spec", help="built-in spec name or module path")
+    sn.set_defaults(func=_cmd_sanity)
 
     sp = sub.add_parser("specs", help="list built-in concurrency specs")
     sp.set_defaults(func=_cmd_specs)
