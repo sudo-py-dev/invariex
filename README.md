@@ -109,6 +109,28 @@ claude mcp add invariex -- invariex mcp
 Full setup for **Claude Code, Claude Desktop, Cursor, Codex, Windsurf, Cline, and
 Zed** is in [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
 
+### Running untrusted code safely
+
+A scan executes code the repo's author wrote (its tests) and code an LLM wrote after
+reading it (models, harnesses, repro tests, patches). None of it is trusted, so it all
+runs through `invariex.sandbox`:
+
+- in a **throwaway copy** of the repo; your tree is never written
+- **no network** (bubblewrap `--unshare-all`, or `--network none` in a container)
+- **read-only** system, and your **home directory is not mounted** (no ssh keys, tokens)
+- **scrubbed environment**: API keys and tokens in your shell never reach the code
+- **wall-clock timeout** (process group killed), CPU/memory/file limits, capped output
+
+Backends: `bwrap` (bubblewrap), `podman`/`docker` (set `INVARIEX_SANDBOX_IMAGE`). With none
+available, invariex **refuses to execute** rather than falling back. To run anyway
+(no isolation, scrubbed env and limits only), pass `--allow-unsandboxed` or set
+`INVARIEX_ALLOW_UNSANDBOXED=1`. Toolchains outside the system paths (e.g. `~/.cargo`)
+can be mounted read-only with `INVARIEX_SANDBOX_RO_BINDS`. Built-in specs are the only
+Python imported in-process; agent-written modules run in the sandbox.
+
+Not covered: a kernel or bubblewrap escape, and a repro that needs the network (it
+will fail by design).
+
 ### Storage (Turso / libSQL)
 
 Job state lives in libSQL. Three modes, chosen by environment — no code change:

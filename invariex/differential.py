@@ -24,10 +24,11 @@ from __future__ import annotations
 import json
 import random
 import shlex
-import subprocess
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
+
+from .sandbox import SandboxPolicy, SandboxUnavailable, run_sandboxed
 
 Case = Any
 Compare = Callable[[Any, Any], bool]
@@ -68,30 +69,27 @@ class RealError(RuntimeError):
 class SubprocessReal:
     """Run cases through an external command using the JSON-list protocol."""
 
-    def __init__(self, command: str, workdir: str, timeout: int = 300) -> None:
+    def __init__(
+        self, command: str, workdir: str, timeout: int = 300, policy: SandboxPolicy | None = None
+    ) -> None:
         self.argv = shlex.split(command)
         self.workdir = workdir
         self.timeout = timeout
+        self.policy = replace(policy or SandboxPolicy.from_env(), timeout=timeout)
         if not self.argv:
             raise RealError("empty real command")
 
     def __call__(self, cases: Sequence[Case]) -> list[Any]:
         try:
-            proc = subprocess.run(
-                self.argv,
-                cwd=self.workdir,
-                input=json.dumps(list(cases)),
-                capture_output=True,
-                text=True,
-                timeout=self.timeout,
-                check=False,
+            proc = run_sandboxed(
+                self.argv, self.workdir, self.policy, stdin=json.dumps(list(cases))
             )
-        except FileNotFoundError as e:
-            raise RealError(f"real command not found: {e}") from e
-        except subprocess.TimeoutExpired as e:
-            raise RealError(f"real command timed out after {self.timeout}s") from e
-        except OSError as e:
-            raise RealError(f"cannot run real command: {e}") from e
+        except SandboxUnavailable as e:
+            raise RealError(f"sandbox unavailable: {e}") from e
+        if proc.timed_out:
+            raise RealError(f"real command timed out after {self.timeout}s")
+        if proc.returncode == 127:
+            raise RealError(f"real command not found: {proc.stderr.strip()[-200:]}")
         if proc.returncode != 0:
             raise RealError(f"real command exited {proc.returncode}: {proc.stderr[-500:]}")
         try:

@@ -17,6 +17,7 @@ from .checker import format_schedule
 from .config import Settings
 from .models import Candidate, Finding, ImpactClass, Job, Phase
 from .report import write_reports
+from .sandbox import ensure_available
 from .store import Store
 from .tools.repro import verify_fix, verify_repro
 
@@ -77,6 +78,9 @@ class Orchestrator:
 
     def run(self, job: Job, spec_module: str | None = None, agent: Agent | None = None) -> Job:
         """Run the loop to completion (or budget exhaustion) over all targets."""
+        if agent is None and self.settings.llm_available:
+            # The LLM agent writes and runs code. Refuse up front if it cannot be isolated.
+            ensure_available(self.settings.sandbox)
         job.status = "running"
         self.store.save(job)
         agent = agent or build_agent(
@@ -86,6 +90,7 @@ class Orchestrator:
             api_key=self.settings.anthropic_api_key,
             max_revisions=self.settings.max_revisions,
             max_leads=self.settings.max_leads,
+            policy=self.settings.sandbox,
         )
         targets = job.target_modules or [job.hint or "(whole repo)"]
         try:
@@ -201,7 +206,12 @@ class Orchestrator:
         if repro is None or not repro.command.strip():
             cand.proof_note = "no reproduction test: model counterexample only"
             return (False, None, None)
-        verdict = verify_repro(job.repo_path, repro.command, runs=self.settings.repro_runs)
+        verdict = verify_repro(
+            job.repo_path,
+            repro.command,
+            runs=self.settings.repro_runs,
+            policy=self.settings.sandbox,
+        )
         if not verdict.ok:
             cand.proof_note = f"reproduction rejected: {verdict.reason}"
             return (False, None, None)
@@ -222,6 +232,7 @@ class Orchestrator:
             repro_test,
             fixed_spec_module=patch.fixed_spec_module,
             runs=self.settings.repro_runs,
+            policy=self.settings.sandbox,
         )
         return verdict.to_dict()
 

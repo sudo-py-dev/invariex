@@ -19,3 +19,15 @@ def store(tmp_path):
 @pytest.fixture
 def settings(tmp_path):
     return Settings(db=DbConfig(path=str(tmp_path / "state.db")), model="test-model")
+
+
+@pytest.fixture(autouse=True)
+def _unsandboxed_by_default(monkeypatch, request):
+    """Most tests exercise logic, not isolation, and CI runners may lack user namespaces.
+
+    Sandbox tests opt out with the ``sandbox`` marker and pass explicit policies.
+    """
+    if request.node.get_closest_marker("sandbox"):
+        return
+    monkeypatch.setenv("INVARIEX_SANDBOX", "none")
+    monkeypatch.setenv("INVARIEX_ALLOW_UNSANDBOXED", "1")

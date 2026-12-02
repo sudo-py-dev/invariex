@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 
 from . import __version__
 from .config import DbConfig, Settings
@@ -25,13 +26,24 @@ def _settings(args: argparse.Namespace) -> Settings:
     if getattr(args, "db", None):
         # An explicit --db path forces local mode (overrides Turso env vars).
         db = DbConfig(path=args.db)
-    return Settings(db=db, model=base.model, anthropic_api_key=base.anthropic_api_key)
+    sandbox = base.sandbox
+    if getattr(args, "allow_unsandboxed", False):
+        sandbox = replace(sandbox, allow_unsandboxed=True)
+    return replace(base, db=db, sandbox=sandbox)
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     from .orchestrator import Orchestrator
+    from .sandbox import SandboxUnavailable, ensure_available
 
     settings = _settings(args)
+    if settings.llm_available:
+        try:
+            backend = ensure_available(settings.sandbox)
+        except SandboxUnavailable as e:
+            print(f"refusing to scan: {e}", file=sys.stderr)
+            return 2
+        print(f"sandbox: {backend}")
     orch = Orchestrator(settings=settings)
     print(f"db: {settings.db.describe}")
     job = orch.create_job(
@@ -160,6 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--budget", type=int, default=50, help="max model revisions per target")
     s.add_argument("--model", help="LLM model id (default from env)")
     s.add_argument("--out", default=".invariex/out", help="report output dir")
+    s.add_argument(
+        "--allow-unsandboxed",
+        action="store_true",
+        help="run untrusted code with no isolation if no sandbox backend exists (unsafe)",
+    )
     s.set_defaults(func=_cmd_scan)
 
     c = sub.add_parser("check", help="run the bounded checker on one spec")

@@ -25,6 +25,11 @@ Environment variables
 ``INVARIEX_DB_ENCRYPTION_KEY``  optional at-rest encryption key for the local file
 ``ANTHROPIC_API_KEY``     enables the real Claude agent (else the dry-run agent)
 ``INVARIEX_MODEL``              default LLM model id
+``INVARIEX_SANDBOX``            auto | bwrap | podman | docker | none (see ``invariex.sandbox``)
+``INVARIEX_ALLOW_UNSANDBOXED``  ``1`` to run untrusted code with no isolation (off by default)
+``INVARIEX_SANDBOX_IMAGE``      container image for podman/docker
+``INVARIEX_SANDBOX_TIMEOUT``    per-command wall-clock limit, seconds
+``INVARIEX_SANDBOX_RO_BINDS``   extra read-only mounts (toolchains), ``:``-separated
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .sandbox import SandboxPolicy
 
 DEFAULT_MODEL = "claude-opus-4-8"
 DEFAULT_DB_PATH = ".invariex/state.db"
@@ -90,6 +97,7 @@ class Settings:
     max_revisions: int = 5  # model revisions allowed per target
     max_leads: int = 5  # distinct counterexamples examined per target
     repro_runs: int = 3  # consecutive identical failures needed to accept a repro
+    sandbox: SandboxPolicy = field(default_factory=SandboxPolicy)  # how untrusted code runs
 
     @property
     def llm_available(self) -> bool:
@@ -105,6 +113,7 @@ class Settings:
             repro_runs=max(1, int(env.get("INVARIEX_REPRO_RUNS", "3"))),
             max_revisions=max(0, int(env.get("INVARIEX_MAX_REVISIONS", "5"))),
             max_leads=max(1, int(env.get("INVARIEX_MAX_LEADS", "5"))),
+            sandbox=SandboxPolicy.from_env(env),
         )
 
 
