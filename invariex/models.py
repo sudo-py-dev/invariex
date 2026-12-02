@@ -82,6 +82,10 @@ class Candidate:
     patch_path: str | None = None
     impact: ImpactClass = ImpactClass.OTHER
     reachable_from_public_api: bool = False
+    repro_command: str = ""  # command that was verified to fail on the unmodified code
+    repro_runs: int = 0  # how many consecutive runs failed identically
+    lead_trace_path: str | None = None  # model-only counterexample (a lead, not a finding)
+    proof_note: str = ""  # why the lead was not promoted to a finding
 
     @property
     def severity(self) -> Severity:
@@ -113,6 +117,8 @@ class Finding:
     bound: str  # e.g. "N<=3 threads, K<=5 ops"
     source_file: str = ""
     source_line: int = 1
+    repro_command: str = ""
+    repro_runs: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -126,6 +132,8 @@ class Finding:
             "bound": self.bound,
             "source_file": self.source_file,
             "source_line": self.source_line,
+            "repro_command": self.repro_command,
+            "repro_runs": self.repro_runs,
         }
 
 
