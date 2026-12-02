@@ -32,6 +32,10 @@ Your loop, per target module:
 0f. ASYNC - find_targets flags a check of shared state, an await, then a write to it
              (asyncio, JS, Rust async) as async-check-act. Model it with
              invariex/specs/async_toctou.py: each await is a point where another task runs.
+0g. SIMULATE - for asyncio code that talks over a network (retries, leases, quorum), write a
+             main(net) on the fake network and run run_simulation: seeded virtual time, task
+             order and message drop/delay/duplicate/reorder. A failing seed replays. A clean run
+             is evidence for those seeds only; real sockets and threads are not simulated.
 0g. CRASH - for code that writes files (save, rename, log, snapshot), run run_crash_points
              with the writing script and a recovery command. A VIOLATION names the crash
              state; OK is evidence for the stated bounds only (Python calls, no torn writes).

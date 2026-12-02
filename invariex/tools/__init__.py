@@ -20,6 +20,7 @@ from .lean import LeanBuild, RunCheck, WriteLean
 from .linearizability import RunLinearizability
 from .repro import RunTest, WritePatch, WriteTest
 from .sanity import CheckModelSanity
+from .simulate import RunSimulation
 from .stress import RunStress
 from .targets import FindTargets
 from .variants import FindVariants
@@ -38,6 +39,7 @@ __all__ = [
     "RunHttpRace",
     "RunIsolation",
     "RunLinearizability",
+    "RunSimulation",
     "RunStress",
     "RunTest",
     "RunTlc",
