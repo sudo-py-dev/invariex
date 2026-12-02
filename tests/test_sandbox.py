@@ -246,3 +246,78 @@ def test_container_is_removed_on_timeout(repo, monkeypatch):
     pol = SandboxPolicy(backend="docker", image="img", timeout=1)
     r = run_sandboxed(["x"], repo, pol)
     assert r.timed_out and len(killed) == 1 and killed[0][0] == "docker"
+
+
+# ---- what the throwaway copy and the mounts expose ---------------------------
+
+
+def test_copy_tree_drops_credential_files(tmp_path):
+    import os
+
+    from invariex.sandbox import copy_tree
+
+    for name in (".env", ".env.production", "id_rsa", "server.pem", ".npmrc", ".netrc"):
+        (tmp_path / name).write_text("secret")
+    for name in (".env.example", "app.py", "id_rsa.pub"):
+        (tmp_path / name).write_text("ok")
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh" / "config").write_text("secret")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / ".env").write_text("secret")
+    (tmp_path / "sub" / "keep.txt").write_text("ok")
+    dest = copy_tree(str(tmp_path))
+    try:
+        found = {
+            os.path.relpath(os.path.join(d, f), dest)
+            for d, _, fs in os.walk(dest, followlinks=False)
+            for f in fs
+        }
+    finally:
+        import shutil
+
+        shutil.rmtree(dest, ignore_errors=True)
+    assert found == {".env.example", "app.py", "id_rsa.pub", "sub/keep.txt"}
+
+
+def test_check_bind_refuses_home_sockets_and_proc(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from invariex.sandbox import check_bind
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / "toolchain").mkdir()
+    for bad in (
+        "/",
+        str(tmp_path),
+        "/proc",
+        "/run",
+        "/var/run/docker.sock",
+        str(tmp_path / ".ssh"),
+    ):
+        with pytest.raises(SandboxUnavailable):
+            check_bind(bad)
+    check_bind(str(tmp_path / "toolchain"))
+    check_bind("/usr")
+    assert Path("/usr").exists()
+
+
+@needs_bwrap
+def test_bwrap_refuses_home_as_extra_bind(repo, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(SandboxUnavailable):
+        run_sandboxed(["true"], repo, replace(BW, extra_ro_binds=(str(tmp_path),)))
+
+
+@needs_bwrap
+def test_bwrap_does_not_expose_etc_ssl_private(repo):
+    import os
+
+    code = (
+        "import os; print(os.path.exists('/etc/ssl/private'), os.path.exists('/etc/resolv.conf'))"
+    )
+    r = run_sandboxed([PY, "-c", code], repo, BW)
+    assert r.stdout.split() == ["False", "False"], r.output
+    assert os.path.exists("/usr")
