@@ -66,8 +66,11 @@ def _cmd_check(args: argparse.Namespace) -> int:
         print(f"cannot load spec: {e}", file=sys.stderr)
         return 2
     res = check(model, max_threads=args.max_threads)
+    if res.ok and not res.exhausted:
+        print(f"INCONCLUSIVE: no violation in {res.explored} states ({res.bound})")
+        return 0
     if res.ok:
-        print(f"OK: no violation in {res.explored} interleavings ({res.bound})")
+        print(f"OK: no violation in {res.explored} states ({res.bound})")
         return 0
     steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in res.trace)
     print(f"COUNTEREXAMPLE ({res.violated}) within {res.bound}")
