@@ -13,6 +13,7 @@ from invariex.linearizability import (
     hunt,
     record,
     record_all,
+    shrink_plan,
 )
 from invariex.tools import registry
 
@@ -280,3 +281,81 @@ def test_tool_spec_only_harness_needs_real_code(tmp_path):
 def test_tool_missing_harness(tmp_path):
     res = registry["run_linearizability"](str(tmp_path)).run(module="nope_not_here")
     assert not res.ok
+
+
+# Shrinking a failing plan.
+
+
+def test_shrink_plan_drops_threads_calls_and_simplifies_args():
+    # Fails whenever some thread calls "bad" with an arg above 3.
+    def fails(plan):
+        return any(op == "bad" and a is not None and a > 3 for t in plan for op, a in t)
+
+    plan = [[["ok", 1], ["bad", 90], ["ok", 2]], [["ok", 5]], [["bad", 7], ["ok", 0]]]
+    minimal, stats = shrink_plan(plan, fails)
+    assert minimal == [[["bad", 4]]]
+    assert stats["status"] == "minimal" and stats["candidates"] > 0
+
+
+def test_shrink_plan_keeps_what_the_failure_needs():
+    # Needs two threads: shrinking must not collapse to one.
+    def fails(plan):
+        return len(plan) >= 2 and all(t for t in plan)
+
+    minimal, _ = shrink_plan([[["a", None]] * 3] * 4, fails)
+    assert [len(t) for t in minimal] == [1, 1]
+
+
+def test_shrink_plan_budget_returns_best_so_far():
+    minimal, stats = shrink_plan([[["a", None]] * 10] * 5, lambda p: True, max_candidates=3)
+    assert "budget" in stats["status"] and stats["candidates"] == 3
+    assert len(minimal) < 5 or any(len(t) < 10 for t in minimal)
+
+
+def test_hunt_reports_original_and_minimal_plan_for_racy_counter():
+    rep = hunt(
+        ReplaySpec(RacyCounter, _apply),
+        _plans,
+        record_all(RacyCounter, _apply),
+        rounds=50,
+        seed=1,
+    )
+    assert rep.status == "violation", format_report(rep)
+    assert [len(t) for t in rep.original_plan] == [2, 2, 2]
+    assert [len(t) for t in rep.minimal_plan] == [1, 1]  # 2 threads x 1 call
+    d = rep.to_dict()
+    assert d["minimal_plan"] == rep.minimal_plan and d["original_plan"] == rep.original_plan
+    assert len(d["history"]) == 2 and len(d["trace"]) == 2  # the minimal history
+    assert any(line.startswith("minimal plan:  2 threads x 1 call") for line in d["explanation"])
+    assert any(line.startswith("original plan: 3 threads x 2 calls") for line in d["explanation"])
+    json.dumps(d, default=repr)
+
+
+def test_hunt_shrink_can_be_turned_off():
+    rep = hunt(
+        ReplaySpec(RacyCounter, _apply),
+        _plans,
+        record_all(RacyCounter, _apply),
+        rounds=50,
+        seed=1,
+        shrink=False,
+    )
+    assert rep.status == "violation" and rep.original_plan is None
+    assert "minimal_plan" not in rep.to_dict()
+
+
+def test_tool_reports_minimal_plan(tmp_path):
+    (tmp_path / "lin_counter.py").write_text(_HARNESS)
+    res = registry["run_linearizability"](str(tmp_path)).run(module="lin_counter", rounds=50)
+    assert res.data["status"] == "violation", res.content
+    assert res.data["minimal_plan"] == [[["incr", None]], [["incr", None]]]
+    assert "minimal plan:  2 threads x 1 call" in res.content
+
+
+def test_external_histories_are_not_shrunk(tmp_path):
+    (tmp_path / "real.py").write_text(_STALE_REAL)
+    (tmp_path / "lin_reg.py").write_text(_SPEC_ONLY)
+    res = registry["run_linearizability"](str(tmp_path)).run(
+        module="lin_reg", real_command=f"{sys.executable} real.py", rounds=3
+    )
+    assert res.data["status"] == "violation" and "minimal_plan" not in res.data
