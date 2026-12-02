@@ -87,6 +87,8 @@ class Settings:
     db: DbConfig = field(default_factory=DbConfig)
     model: str = DEFAULT_MODEL
     anthropic_api_key: str | None = None
+    max_revisions: int = 5  # model revisions allowed per target
+    max_leads: int = 5  # distinct counterexamples examined per target
     repro_runs: int = 3  # consecutive identical failures needed to accept a repro
 
     @property
@@ -101,6 +103,8 @@ class Settings:
             model=env.get("INVARIEX_MODEL", DEFAULT_MODEL),
             anthropic_api_key=env.get("ANTHROPIC_API_KEY") or None,
             repro_runs=max(1, int(env.get("INVARIEX_REPRO_RUNS", "3"))),
+            max_revisions=max(0, int(env.get("INVARIEX_MAX_REVISIONS", "5"))),
+            max_leads=max(1, int(env.get("INVARIEX_MAX_LEADS", "5"))),
         )
 
 
