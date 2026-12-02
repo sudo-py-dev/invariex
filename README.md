@@ -132,7 +132,7 @@ uv run pytest
 1. **Intent** — write the code's intended behavior as a state-machine model with invariants.
 2. **Check** — bounded model checking: exhaustively explore every interleaving *up to a size limit*; return the first invariant violation as a trace.
 3. **Triage** — a counterexample is a *lead*, not a bug (misread → revise the model; real → candidate).
-4. **Prove** — write a deterministic test that reproduces it. No test, no finding.
+4. **Prove** — write a deterministic test that reproduces it. No test, no finding: the orchestrator re-runs the reproduction command itself (3 runs by default, `INVARIEX_REPRO_RUNS`) and accepts it only if it fails identically every time on the unmodified code. A model-only counterexample is listed as an unproven lead, never a finding.
 5. **Fix** — propose a minimal patch, then re-run the check and the test.
 
 **Project layout**

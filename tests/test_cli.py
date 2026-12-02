@@ -19,7 +19,7 @@ def test_specs_lists_builtins(capsys):
     assert "toctou" in out and "lost_update" in out
 
 
-def test_scan_dry_run_finds_bug(tmp_path, capsys):
+def test_scan_dry_run_reports_lead_not_finding(tmp_path, capsys):
     db = tmp_path / "state.db"
     rc = main(
         [
@@ -35,9 +35,10 @@ def test_scan_dry_run_finds_bug(tmp_path, capsys):
             str(tmp_path / "out"),
         ]
     )
-    assert rc == 1  # findings present -> non-zero exit
+    assert rc == 0  # a model-only lead is not a finding, so no failure exit
     out = capsys.readouterr().out
-    assert "proven findings: 1" in out
+    assert "proven findings: 0" in out
+    assert "unproven leads: 1" in out
     assert (tmp_path / "out" / "invariex.sarif").exists()
 
 
