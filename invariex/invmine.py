@@ -260,7 +260,7 @@ def mine_run(cfg: dict[str, Any]) -> dict[str, Any]:
     import shlex
 
     root = os.path.realpath(cfg.get("root") or os.getcwd())
-    argv = shlex.split(cfg["command"])
+    argv = [w.strip("\"'") for w in shlex.split(cfg["command"], posix=os.name != "nt")]
     if not argv:
         return {"error": "empty command"}
     sys.path.insert(0, root)
