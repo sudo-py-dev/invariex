@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import importlib
-import sys
-from typing import Any
+from types import SimpleNamespace
 
-from ..differential import RealError, SubprocessReal, run_differential
+from ..differential import RealError, SubprocessReal
+from ..runner import RunnerError, sandbox_cases, sandbox_diff
+from ..sandbox import SandboxUnavailable
 from .base import Tool, ToolResult, register
 from .fs import _resolve
 
@@ -50,31 +50,33 @@ class RunDifferential(Tool):
             cwd = str(_resolve(self.workdir, workdir))
         except ValueError as e:
             return ToolResult(False, f"bad workdir: {e}")
-        added = cwd not in sys.path
-        if added:
-            sys.path.insert(0, cwd)
+        # The harness is agent-written code and so is the real command: both run in
+        # the sandbox, never in this process. With a real command the phases are
+        # (1) the harness generates cases, (2) the command answers them in a second
+        # sandbox, (3) the harness compares, with those answers fed back in.
         try:
-            mod = importlib.import_module(module)
-            model, generate = mod.model, mod.generate
-        except (ImportError, AttributeError) as e:
-            return ToolResult(False, f"cannot load harness {module}: {e}")
-        finally:
-            if added and cwd in sys.path:
-                sys.path.remove(cwd)
-        try:
-            real: Any = SubprocessReal(real_command, cwd) if real_command else mod.real
-        except (RealError, AttributeError) as e:
-            return ToolResult(False, f"no usable real side: {e}")
-        report = run_differential(
-            model,
-            real,
-            generate,
-            n=n,
-            seed=seed,
-            boundary=getattr(mod, "BOUNDARY", ()),
-            compare=getattr(mod, "compare", None),
-        )
-        data = {"differential": True, **report.to_dict()}
+            if real_command:
+                real = SubprocessReal(real_command, cwd, policy=self.policy)
+                cases = sandbox_cases(module, self.workdir, n, seed, self.policy)
+                outputs = real(cases)
+                rep = sandbox_diff(module, self.workdir, n, seed, self.policy, outputs)
+            else:
+                rep = sandbox_diff(module, self.workdir, n, seed, self.policy)
+        except SandboxUnavailable as e:
+            return ToolResult(False, f"refusing to run untrusted harness code: {e}")
+        except RealError as e:
+            rep = {
+                "status": "unvalidated",
+                "total": 0,
+                "seed": seed,
+                "mismatch_count": 0,
+                "mismatches": [],
+                "error": str(e),
+            }
+        except RunnerError as e:
+            return ToolResult(False, f"cannot run harness {module}: {e}")
+        report = SimpleNamespace(**rep)
+        data = {"differential": True, **rep}
         if report.status == "validated":
             msg = f"VALIDATED: model matched the real code on {report.total} cases (seed {seed})."
         elif report.status == "mismatch":

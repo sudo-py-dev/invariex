@@ -16,8 +16,9 @@ interface is the one the real checker will implement.
 from __future__ import annotations
 
 import shutil
-import subprocess
+from dataclasses import replace
 
+from ..sandbox import SandboxUnavailable, run_sandboxed
 from .base import Tool, ToolResult, register
 from .fs import _resolve
 
@@ -73,13 +74,14 @@ class LeanBuild(Tool):
             )
         try:
             d = _resolve(self.workdir, project_dir)
-            proc = subprocess.run(
-                ["lake", "build"], cwd=d, capture_output=True, text=True, timeout=600
-            )
-        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
-            return ToolResult(False, f"lake build failed to run: {e}")
+            # A lakefile can run arbitrary code at build time: sandbox it like any test.
+            proc = run_sandboxed(["lake", "build"], d, replace(self.policy, timeout=600))
+        except (OSError, ValueError, SandboxUnavailable) as e:
+            return ToolResult(False, f"lake build refused or failed to run: {e}")
+        if proc.timed_out:
+            return ToolResult(False, "lake build timed out", {"timeout": True})
         ok = proc.returncode == 0
-        out = (proc.stdout + proc.stderr).strip() or "(no output)"
+        out = proc.output.strip() or "(no output)"
         return ToolResult(ok, out, {"returncode": proc.returncode})
 
 
@@ -107,38 +109,56 @@ class RunCheck(Tool):
     }
 
     def run(self, spec_module: str, max_threads: int | None = None) -> ToolResult:
-        import importlib
+        from ..runner import RunnerError, check_module, is_builtin
+        from ..sandbox import SandboxUnavailable
 
-        from ..checker import ConcurrencyModel, check, format_schedule
+        if is_builtin(spec_module):
+            # Ships with invariex: trusted, checked in-process.
+            from ..checker import check, format_schedule
+            from ..specs import load_model
 
-        try:
-            mod = importlib.import_module(spec_module)
-            model = mod.MODEL
-            assert isinstance(model, ConcurrencyModel)
-        except (ImportError, AttributeError, AssertionError) as e:
-            return ToolResult(False, f"cannot load ConcurrencyModel from {spec_module}: {e}")
-        result = check(model, max_threads=max_threads)
-        if result.ok:
-            verdict = "OK" if result.exhausted else "INCONCLUSIVE (search did not finish)"
+            try:
+                res = check(load_model(spec_module), max_threads=max_threads)
+            except (ImportError, ValueError) as e:
+                return ToolResult(False, f"cannot load ConcurrencyModel from {spec_module}: {e}")
+            result = {
+                "ok": res.ok,
+                "exhausted": res.exhausted,
+                "bound": res.bound,
+                "explored": res.explored,
+                "violated": getattr(res, "violated", None),
+                "trace": res.trace,
+                "schedule": "" if res.ok else format_schedule(res.trace),
+            }
+        else:
+            # A model the agent wrote: untrusted code, so it runs in the sandbox.
+            try:
+                result = check_module(spec_module, self.workdir, max_threads, self.policy)
+            except SandboxUnavailable as e:
+                return ToolResult(False, f"refusing to run untrusted model code: {e}")
+            except RunnerError as e:
+                return ToolResult(False, f"cannot check {spec_module}: {e}")
+        if result["ok"]:
+            verdict = "OK" if result["exhausted"] else "INCONCLUSIVE (search did not finish)"
             return ToolResult(
                 True,
-                f"{verdict}: no invariant violation in {result.explored} states "
-                f"(bound: {result.bound}).",
+                f"{verdict}: no invariant violation in {result['explored']} states "
+                f"(bound: {result['bound']}).",
                 {
                     "ok": True,
-                    "bound": result.bound,
-                    "explored": result.explored,
-                    "exhausted": result.exhausted,
+                    "bound": result["bound"],
+                    "explored": result["explored"],
+                    "exhausted": result["exhausted"],
                 },
             )
-        steps = format_schedule(result.trace)
+        steps = result["schedule"]
         return ToolResult(
             True,  # the tool ran fine; the *model* has a counterexample
-            f"COUNTEREXAMPLE ({result.violated}) within {result.bound}:\n{steps}",
+            f"COUNTEREXAMPLE ({result['violated']}) within {result['bound']}:\n{steps}",
             {
                 "ok": False,
-                "bound": result.bound,
-                "violated": result.violated,
-                "trace": result.trace,
+                "bound": result["bound"],
+                "violated": result["violated"],
+                "trace": result["trace"],
             },
         )
