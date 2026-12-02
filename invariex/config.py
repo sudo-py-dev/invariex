@@ -29,6 +29,9 @@ Environment variables
 ``INVARIEX_ALLOW_UNSANDBOXED``  ``1`` to run untrusted code with no isolation (off by default)
 ``INVARIEX_SANDBOX_IMAGE``      container image for podman/docker
 ``INVARIEX_SANDBOX_TIMEOUT``    per-command wall-clock limit, seconds
+``INVARIEX_SANDBOX_MAX_WORK_MB`` work-dir growth allowed before the run is killed (default 2048)
+``INVARIEX_SANDBOX_TMPFS_MB``   size of the sandbox /tmp (default 256)
+``INVARIEX_SANDBOX_CGROUP``    auto | off | require: systemd-run --user --scope memory/task caps
 ``INVARIEX_SANDBOX_RO_BINDS``   extra read-only mounts (toolchains), ``:``-separated
 """
 

@@ -321,3 +321,89 @@ def test_bwrap_does_not_expose_etc_ssl_private(repo):
     r = run_sandboxed([PY, "-c", code], repo, BW)
     assert r.stdout.split() == ["False", "False"], r.output
     assert os.path.exists("/usr")
+
+
+# ---- resource limits ---------------------------------------------------------
+
+_FILL = (
+    "import os, time\n"
+    "for i in range(400):\n"
+    "    open(f'f{i}.bin','wb').write(b'x' * 100_000)\n"
+    "    time.sleep(0.02)\n"
+    "time.sleep(30)\n"
+)
+
+
+def test_dir_usage_counts_blocks_and_stops_early(tmp_path):
+    from invariex.sandbox import dir_usage
+
+    (tmp_path / "a").write_bytes(b"x" * 100_000)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b").write_bytes(b"x" * 100_000)
+    (tmp_path / "ln").symlink_to("/usr")  # not followed
+    assert 200_000 <= dir_usage(str(tmp_path)) < 300_000
+    assert dir_usage(str(tmp_path), 50_000) > 50_000
+
+
+def test_work_dir_growth_is_capped(repo):
+    from dataclasses import replace
+
+    pol = replace(SandboxPolicy(backend="none", allow_unsandboxed=True, timeout=30), max_work_mb=1)
+    t = time.time()
+    r = run_sandboxed([PY, "-c", _FILL], repo, pol)
+    assert r.disk_exceeded and r.returncode == 125 and not r.timed_out
+    assert time.time() - t < 15
+
+
+@needs_bwrap
+def test_bwrap_work_dir_growth_is_capped(repo):
+    from dataclasses import replace
+
+    r = run_sandboxed([PY, "-c", _FILL], repo, replace(BW, max_work_mb=1, timeout=30))
+    assert r.disk_exceeded
+
+
+def test_cgroup_modes(monkeypatch):
+    import invariex.sandbox as sb
+
+    monkeypatch.setattr(sb, "_CG_CACHE", {})
+    monkeypatch.setattr(sb.shutil, "which", lambda n: None)
+    assert sb._cgroup_prefix(SandboxPolicy(cgroup="off")) == []
+    assert sb._cgroup_prefix(SandboxPolicy(cgroup="auto")) == []
+    with pytest.raises(SandboxUnavailable):
+        sb._cgroup_prefix(SandboxPolicy(cgroup="require"))
+
+
+def test_cgroup_prefix_limits_memory_and_tasks(monkeypatch):
+    import invariex.sandbox as sb
+
+    class Done:
+        returncode = 0
+
+    monkeypatch.setattr(sb, "_CG_CACHE", {})
+    monkeypatch.setattr(sb.shutil, "which", lambda n: "/usr/bin/systemd-run")
+    monkeypatch.setattr(sb.subprocess, "run", lambda *a, **k: Done())
+    pol = SandboxPolicy(memory_mb=1000, tmpfs_mb=100, tasks_max=64)
+    p = sb._cgroup_prefix(pol)
+    assert p[:3] == ["systemd-run", "--user", "--scope"]
+    assert "MemoryMax=1100M" in p and "TasksMax=64" in p and "MemorySwapMax=0" in p
+    assert p[-1] == "--"
+
+
+def test_bwrap_tmpfs_is_sized_when_supported(monkeypatch):
+    import invariex.sandbox as sb
+
+    monkeypatch.setattr(sb, "_bwrap_supports_size", lambda: True)
+    a = sb._bwrap_argv(SandboxPolicy(tmpfs_mb=64), "/w", ["true"], {"PATH": "/usr/bin"})
+    assert a[a.index("--size") + 1] == str(64 * 1024 * 1024)
+
+
+def test_policy_from_env_reads_limits():
+    p = SandboxPolicy.from_env(
+        {
+            "INVARIEX_SANDBOX_TMPFS_MB": "32",
+            "INVARIEX_SANDBOX_MAX_WORK_MB": "10",
+            "INVARIEX_SANDBOX_CGROUP": "require",
+        }
+    )
+    assert (p.tmpfs_mb, p.max_work_mb, p.cgroup) == (32, 10, "require")

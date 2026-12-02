@@ -129,6 +129,7 @@ runs through `invariex.sandbox`:
 - **read-only** system, and your **home directory is not mounted** (no ssh keys, tokens)
 - **scrubbed environment**: API keys and tokens in your shell never reach the code
 - **wall-clock timeout** (process group killed), CPU/memory/file limits, capped output
+- **resource budget**: the work dir may grow by `INVARIEX_SANDBOX_MAX_WORK_MB` (default 2048) before the run is killed, `/tmp` is sized by `INVARIEX_SANDBOX_TMPFS_MB` (default 256, bwrap >= 0.9), and with a user systemd (`INVARIEX_SANDBOX_CGROUP=auto|off|require`) a cgroup scope caps total memory (tmpfs included) and task count
 
 Backends: `bwrap` (bubblewrap), `podman`/`docker` (set `INVARIEX_SANDBOX_IMAGE`). With none
 available, invariex **refuses to execute** rather than falling back. To run anyway
