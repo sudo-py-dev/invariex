@@ -32,6 +32,7 @@ PREFIX = "invariex_"
 MAX_SESSIONS = 16
 SESSION_TTL_S = 6 * 3600
 MAX_OUTPUT = 20_000
+_UNKNOWN_SESSION = "unknown or expired session: call invariex_session_start first"
 
 HOST_WORKFLOW = (
     "You are driving invariex from an MCP client. The tool names below are exposed "
@@ -57,6 +58,10 @@ class HostSession:
     tools: dict[str, Any]
     collector: Collector
     created: float = field(default_factory=time.time)
+    # Serializes tool calls with finish: a call that got the session before finish
+    # popped it must land in finish's snapshot, and one that runs after is refused.
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    closed: bool = False
 
 
 class _Replay:
@@ -80,6 +85,7 @@ def _expire() -> None:
 
 
 def _close(sess: HostSession) -> None:
+    sess.closed = True  # refuse calls that fetched the session before it was retired
     try:
         sess.orch.store.close()
     except Exception:  # pragma: no cover - best effort
@@ -231,12 +237,19 @@ def _get(sid: Any) -> HostSession | None:
 
 
 def call_agent_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
-    from ..tools import ToolResult
-
     args = dict(args)
     sess = _get(args.pop("session", None))
     if sess is None:
-        return _text("unknown or expired session: call invariex_session_start first", is_error=True)
+        return _text(_UNKNOWN_SESSION, is_error=True)
+    with sess.lock:
+        if sess.closed:
+            return _text(_UNKNOWN_SESSION, is_error=True)
+        return _call_locked(sess, name, args)
+
+
+def _call_locked(sess: HostSession, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    from ..tools import ToolResult
+
     tool_name = name[len(PREFIX) :]
     col = sess.collector
     if tool_name == LOG_REVISION["name"]:
@@ -271,8 +284,11 @@ def finish(args: dict[str, Any]) -> dict[str, Any]:
         sess = _SESSIONS.pop(str(args.get("session") or ""), None)
     if sess is None:
         return _text("unknown or expired session", is_error=True)
+    with sess.lock:  # wait for an in-flight tool call, then refuse later ones
+        sess.closed = True
+        result = sess.collector.result()
     try:
-        job = sess.orch.run(sess.job, agent=_Replay(sess.collector.result()))
+        job = sess.orch.run(sess.job, agent=_Replay(result))
         out = safe_state_subdir(job.repo_path, "out", job.id)
         paths = sess.orch.report(job, str(out))
     finally:

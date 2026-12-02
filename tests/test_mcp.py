@@ -327,3 +327,70 @@ def test_client_gone_detection(monkeypatch):
     monkeypatch.setattr(server.os, "name", "posix")
     assert not server._client_gone(einval)  # a real error elsewhere
     assert not server._client_gone(OSError(errno.ENOSPC, "disk full"))
+
+
+# ---- session lifecycle under a concurrent dispatcher ----
+
+
+def _pause_run_check(sess, entered, release):
+    """Wrap the session's run_check so it pauses between tool.run() and observe()."""
+    real = sess.tools["run_check"]
+
+    class Paused:
+        def __getattr__(self, k):
+            return getattr(real, k)
+
+        def run(self, **kw):
+            r = real.run(**kw)
+            entered.set()
+            release.wait(timeout=2)  # bounded: the fix makes finish wait on us
+            return r
+
+    sess.tools["run_check"] = Paused()
+
+
+def test_finish_keeps_a_result_recorded_by_an_in_flight_call(tmp_path, monkeypatch):
+    """call_agent_tool racing finish: an acknowledged lead must reach the report."""
+    import threading
+
+    from invariex.mcp import session
+
+    repo = _session_env(tmp_path, monkeypatch)
+    sid = _sid(dispatch("invariex_session_start", {"repo": str(repo)}))
+    entered, release = threading.Event(), threading.Event()
+    _pause_run_check(session._SESSIONS[sid], entered, release)
+    out = {}
+
+    def call():
+        out["call"] = dispatch(
+            "invariex_run_check", {"session": sid, "spec_module": "invariex.specs.toctou"}
+        )["content"][0]["text"]
+
+    def fin():
+        entered.wait(timeout=10)
+        out["finish"] = dispatch("invariex_session_finish", {"session": sid})["content"][0]["text"]
+        release.set()
+
+    threads = [threading.Thread(target=call), threading.Thread(target=fin)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert "1 lead(s) recorded" in out["call"]
+    assert "unproven lead" in out["finish"], out["finish"]
+
+
+def test_calls_on_a_retired_session_are_refused(tmp_path, monkeypatch):
+    """A caller still holding a finished or evicted session gets an error, not an ack."""
+    from invariex.mcp import session
+
+    repo = _session_env(tmp_path, monkeypatch)
+    sid = _sid(dispatch("invariex_session_start", {"repo": str(repo)}))
+    sess = session._SESSIONS[sid]
+    with session._LOCK:
+        session._close(session._SESSIONS.pop(sid))  # what eviction / expiry do
+    monkeypatch.setattr(session, "_get", lambda _sid: sess)  # fetched before it was retired
+    out = dispatch("invariex_run_check", {"session": sid, "spec_module": "invariex.specs.toctou"})
+    assert out["isError"] is True
+    assert "unknown or expired session" in out["content"][0]["text"]
+    assert not sess.collector.leads
