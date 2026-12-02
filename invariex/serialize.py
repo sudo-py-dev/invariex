@@ -33,6 +33,7 @@ def candidate_from_dict(d: dict[str, Any]) -> Candidate:
         repro_runs=d.get("repro_runs", 0),
         lead_trace_path=d.get("lead_trace_path"),
         proof_note=d.get("proof_note", ""),
+        model_validation=d.get("model_validation", {}),
     )
 
 
@@ -50,6 +51,7 @@ def finding_from_dict(d: dict[str, Any]) -> Finding:
         source_line=d.get("source_line", 1),
         repro_command=d.get("repro_command", ""),
         repro_runs=d.get("repro_runs", 0),
+        model_validation=d.get("model_validation", {}),
     )
 
 

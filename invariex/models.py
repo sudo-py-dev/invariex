@@ -86,6 +86,7 @@ class Candidate:
     repro_runs: int = 0  # how many consecutive runs failed identically
     lead_trace_path: str | None = None  # model-only counterexample (a lead, not a finding)
     proof_note: str = ""  # why the lead was not promoted to a finding
+    model_validation: dict[str, Any] = field(default_factory=dict)  # differential-test result
 
     @property
     def severity(self) -> Severity:
@@ -119,6 +120,7 @@ class Finding:
     source_line: int = 1
     repro_command: str = ""
     repro_runs: int = 0
+    model_validation: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -134,6 +136,7 @@ class Finding:
             "source_line": self.source_line,
             "repro_command": self.repro_command,
             "repro_runs": self.repro_runs,
+            "model_validation": self.model_validation,
         }
 
 
