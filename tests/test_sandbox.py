@@ -398,6 +398,7 @@ def test_cgroup_prefix_limits_memory_and_tasks(monkeypatch):
     p = sb._cgroup_prefix(pol)
     assert p[:3] == ["systemd-run", "--user", "--scope"]
     assert "MemoryMax=1100M" in p and "TasksMax=64" in p and "MemorySwapMax=0" in p
+    assert "OOMPolicy=stop" in p
     assert p[-1] == "--"
 
 
@@ -460,7 +461,9 @@ import subprocess, sys
 kid = "b = bytearray(150 << 20)\\nfor i in range(0, len(b), 4096): b[i] = 1\\n"
 kid += "import time; time.sleep(3)"
 ps = [subprocess.Popen([sys.executable, "-c", kid]) for _ in range(4)]
-print([p.wait() for p in ps])
+codes = [p.wait() for p in ps]
+print(codes)
+sys.exit(1 if any(codes) else 0)  # a failed child must fail the workload
 """
 
 
@@ -619,3 +622,20 @@ def test_split_command_keeps_windows_paths(monkeypatch):
     ]
     monkeypatch.setattr(sb, "IS_WINDOWS", False)
     assert sb.split_command("python -c 'print(1)'") == ["python", "-c", "print(1)"]
+
+
+def test_scope_result_survives_a_failed_cleanup(monkeypatch):
+    import subprocess as sp
+
+    import invariex.sandbox as sb
+
+    class Shown:
+        stdout = "oom-kill\n"
+
+    def fake_run(cmd, **kw):
+        if "reset-failed" in cmd:
+            raise sp.TimeoutExpired(cmd, 10)
+        return Shown()
+
+    monkeypatch.setattr(sb.subprocess, "run", fake_run)
+    assert sb._scope_result("invariex-x.scope") == "oom-kill"
