@@ -96,7 +96,19 @@ class RunSimulation(Tool):
                 f"Virtual {run.get('virtual_seconds')}s, {run.get('steps')} steps, net "
                 f"{run.get('net')}. Replays from the seed: {rep.get('replays')}.{note}\n"
                 "This is a lead: write a test that runs this seed and fails. No test, no finding.",
-                {**data, "ok": False, "violated": rep["detail"], "schedule": f"seed {seed}"},
+                {
+                    **data,
+                    "ok": False,
+                    "violated": rep["detail"],
+                    "schedule": f"seed {seed}",
+                    "trace": [
+                        {
+                            "thread": 0,
+                            "op": f"seed {seed}: {rep['failure']}: {rep['detail']}"[:200],
+                            "kind": "op",
+                        }
+                    ],
+                },
             )
         return ToolResult(
             True,

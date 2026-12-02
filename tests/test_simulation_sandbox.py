@@ -24,6 +24,11 @@ def test_failing_seed_is_found_and_the_fix_is_clean_in_bwrap(tmp_path):
     bad = tool.run(module="retry_bug", seeds=100, drop=0.3, duplicate=0.1)
     assert bad.ok and bad.data["verdict"] == "violation", bad.content
     assert bad.data["replays"] is True and "FAILS ON SEED" in bad.content
+    from invariex.agent import Collector
+
+    c = Collector()  # a violation must be collectable as a lead
+    c.observe("run_simulation", {"module": "retry_bug"}, True, bad.data)
+    assert len(c.leads) == 1
     good = tool.run(module="retry_fixed", seeds=100, drop=0.3, duplicate=0.1)
     assert good.data["verdict"] == "ok", good.content
 
