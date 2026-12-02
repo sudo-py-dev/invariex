@@ -14,7 +14,7 @@ and the dry-run agent otherwise.
 
 from __future__ import annotations
 
-from .base import Agent, InvestigationResult, PatchSpec, ReproSpec
+from .base import Agent, Collector, InvestigationResult, Lead, PatchSpec, ReproSpec
 from .claude import ClaudeAgent
 from .dryrun import DryRunAgent
 from .prompts import SYSTEM_PROMPT
@@ -26,11 +26,15 @@ def build_agent(
     *,
     spec_module: str | None = None,
     api_key: str | None = None,
+    max_revisions: int = 5,
+    max_leads: int = 5,
 ) -> Agent:
     """Return the Claude agent when usable, else the offline dry-run agent."""
     if api_key:
         try:
-            return ClaudeAgent(workdir, model, api_key=api_key)
+            return ClaudeAgent(
+                workdir, model, api_key=api_key, max_revisions=max_revisions, max_leads=max_leads
+            )
         except RuntimeError:
             pass
     return DryRunAgent(workdir, spec_module=spec_module)
@@ -40,8 +44,10 @@ __all__ = [
     "SYSTEM_PROMPT",
     "Agent",
     "ClaudeAgent",
+    "Collector",
     "DryRunAgent",
     "InvestigationResult",
+    "Lead",
     "PatchSpec",
     "ReproSpec",
     "build_agent",
