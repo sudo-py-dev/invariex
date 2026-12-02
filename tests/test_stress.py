@@ -1,6 +1,7 @@
 """run_stress: command building, verdict logic, and a fixture with a known race per language."""
 
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,7 @@ def test_unavailable_never_passes(tmp_path, monkeypatch):
     assert res.data["verdict"] == "unavailable" and "UNAVAILABLE" in res.content
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="posix shell commands")
 @pytest.mark.skipif(not shutil.which("go") or not shutil.which("gcc"), reason="go and gcc needed")
 def test_go_fixture_race_reported(tmp_path):
     res = registry["run_stress"](_copy("go", tmp_path)).run(language="go", runs=3)
@@ -71,6 +73,7 @@ def test_go_fixture_race_reported(tmp_path):
     assert "bound" in res.data
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="posix shell commands")
 @pytest.mark.skipif(not shutil.which("cc"), reason="cc needed")
 def test_c_fixture_race_reported(tmp_path):
     res = registry["run_stress"](_copy("c", tmp_path)).run(language="c", sources=["race.c"], runs=2)
@@ -85,6 +88,7 @@ def test_rust_fixture_race_reported(tmp_path):
     assert res.data["verdict"] in ("race", "failing", "unavailable")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="posix shell quoting")
 def test_python_fixture_race_found_and_lock_clean(tmp_path):
     d = _copy("python", tmp_path)
     tool = registry["run_stress"](d)
