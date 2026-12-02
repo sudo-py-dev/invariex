@@ -51,6 +51,7 @@ intent  →  check  →  triage  →  prove  →  fix
 - Lost updates (incl. lost money)
 - Lease / consensus revocation bugs
 - Double-charge / double-spend
+- Crash/recovery, retry and failure-path bugs (fsync retry, stale leader)
 - …any invariant you can state
 
 </td></tr>
@@ -135,6 +136,8 @@ uv run pytest
 4. **Triage** — a counterexample is a *lead*, not a bug (misread → revise the model; real → candidate).
 5. **Prove** — write a deterministic test that reproduces it. No test, no finding: the orchestrator re-runs the reproduction command itself (3 runs by default, `INVARIEX_REPRO_RUNS`) and accepts it only if it fails identically every time on the unmodified code. A model-only counterexample is listed as an unproven lead, never a finding.
 6. **Fix** — propose a minimal patch, then re-run the check and the test.
+
+**Writing a model.** A `ConcurrencyModel` is a state dict, a list of ops and an invariant. Beyond identical threads it supports `programs` (a different op list per thread), `faults` (environment events such as a dropped message, disk error or leader change that may fire between any two steps, each at most `limit` times), `max_crashes` with `recovery` and `on_crash` (a thread halts at any point, then runs the recovery program), and ops that return `(state, goto)` for retry loops and early exits. Built-in examples of failure-path bugs: `fsync_retry`, `stale_leader_revoke`, `crash_recovery_lock`.
 
 **Project layout**
 
