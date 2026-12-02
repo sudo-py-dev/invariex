@@ -290,3 +290,26 @@ def test_session_start_warns_loudly_when_unsandboxed_opt_in(tmp_path, monkeypatc
     out = dispatch("invariex_session_start", {"repo": str(repo)})
     assert "no network or filesystem isolation" in out["content"][0]["text"]
     dispatch("invariex_session_finish", {"session": _sid(out)})
+
+
+def test_server_exits_quietly_when_the_client_hangs_up():
+    import subprocess
+    import sys
+
+    init = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    lst = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "invariex.mcp"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    proc.stdin.write((init + "\n").encode())
+    proc.stdin.flush()
+    proc.stdout.readline()  # first response
+    proc.stdout.close()  # the client hangs up, like `| grep -q`
+    proc.stdin.write((lst + "\n").encode())
+    proc.stdin.close()
+    err = proc.stderr.read().decode()
+    assert proc.wait(timeout=30) == 0, err
+    assert "Traceback" not in err, err

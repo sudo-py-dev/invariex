@@ -43,7 +43,9 @@ jobs:
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | uv run invariex mcp | grep -q invariex_check && echo "MCP tools listed"
+            | uv run invariex mcp > mcp.out
+          # grep the captured output: `| grep -q` exits early and races the server.
+          grep -q invariex_check mcp.out && echo "MCP tools listed"
 
   # The bwrap, seccomp and cgroup tests skip where the tools are missing; here they
   # must run, on both supported seccomp arches (real arm64 hardware, not emulation).

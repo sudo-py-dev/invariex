@@ -17,6 +17,7 @@ Run it with ``invariex mcp`` or ``python -m invariex.mcp``.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any, TextIO
 
@@ -131,20 +132,29 @@ def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None) -> No
         stdout = sys.stdout
         if hasattr(stdout, "reconfigure"):
             stdout.reconfigure(encoding="utf-8", newline="\n")
-    for line in stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            stdout.write(json.dumps(_error(None, -32700, "parse error")) + "\n")
-            stdout.flush()
-            continue
-        response = handle_message(msg)
-        if response is not None:
-            stdout.write(json.dumps(response) + "\n")
-            stdout.flush()
+    try:
+        for line in stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                stdout.write(json.dumps(_error(None, -32700, "parse error")) + "\n")
+                stdout.flush()
+                continue
+            response = handle_message(msg)
+            if response is not None:
+                stdout.write(json.dumps(response) + "\n")
+                stdout.flush()
+    except BrokenPipeError:
+        # The client hung up (normal at shutdown). Exit quietly: point stdout at
+        # devnull so the interpreter's final flush does not raise again.
+        if stdout is sys.stdout:
+            try:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            except (OSError, ValueError):
+                pass
 
 
 def main() -> int:
