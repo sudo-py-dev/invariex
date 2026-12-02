@@ -23,6 +23,12 @@ Your loop, per target module:
 0e. ISOLATION - for code that runs database transactions (read then write), record the
              transactions and run run_isolation: it names G0, G1c, G-single, G2 and lost
              update from the dependency cycle. No anomaly is evidence only.
+1a. DEFAULT INVARIANTS - when the code and docs state no invariant, instantiate one from
+             invariex/specs/invariants.py: conservation (a sum), monotonic (epoch or term),
+             unique_ids, at_most_once (side effect), no_stale_act (check and act under one
+             lock), no_lost_write. Each has a failing and a fixed example in
+             invariex/specs/inv_*.py. Run check_model_sanity on the result as always: a
+             template whose keys no op touches is vacuous.
 1. INTENT  - read the code, docs and the user's hint; write intended behavior
              as a small state-machine model (Spec + Model) with invariants.
 2. VALIDATE- before trusting the model, run run_differential to compare it with
