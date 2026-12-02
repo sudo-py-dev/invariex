@@ -2,8 +2,12 @@ name: ci
 
 # Tiers
 #   fast   Ubuntu, Python 3.10-3.13: format, lint, tests, smoke checks. Runs on every PR push.
-#   heavy  macOS and Windows test jobs plus the sandbox jobs (ubuntu and arm). Runs on every
+#   heavy  Windows test jobs plus the sandbox jobs (ubuntu and arm). Runs on every
 #          push to main, on manual runs, and on PRs that carry the "full-ci" label.
+#   macos  macOS test jobs (test-macos). Runs on every push to main, on manual runs, and on
+#          PRs that carry the "macos-ci" label. It is NOT part of ci-ok: macOS runners are
+#          scarce and a queued job would hold ci-ok pending. A red macOS job still shows
+#          on the run and the commit; it just does not gate the merge.
 # To run the heavy tier on a PR, add the label "full-ci". It stays on for later pushes
 # while the label is attached.
 # Docs-only changes (docs/, assets/, *.md, LICENSE) skip this workflow on main. On a PR
@@ -37,6 +41,7 @@ jobs:
     outputs:
       code: ${{ steps.p.outputs.code }}
       heavy: ${{ steps.p.outputs.heavy }}
+      macos: ${{ steps.p.outputs.macos }}
       matrix: ${{ steps.p.outputs.matrix }}
     steps:
       - id: p
@@ -64,9 +69,12 @@ jobs:
           heavy=false
           if [ "$EVENT" != pull_request ] || echo "$LABELS" | grep -q '"full-ci"'; then heavy=true; fi
           fast='{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.11"},{"os":"ubuntu-latest","python-version":"3.12"},{"os":"ubuntu-latest","python-version":"3.13"}'
-          extra='{"os":"macos-latest","python-version":"3.10"},{"os":"macos-latest","python-version":"3.13"},{"os":"windows-latest","python-version":"3.10"},{"os":"windows-latest","python-version":"3.13"}'
+          extra='{"os":"windows-latest","python-version":"3.10"},{"os":"windows-latest","python-version":"3.13"}'
           if [ "$heavy" = true ]; then m="$fast,$extra"; else m="$fast"; fi
+          macos=false
+          if [ "$EVENT" != pull_request ] || echo "$LABELS" | grep -q '"macos-ci"'; then macos=true; fi
           echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "matrix={\"include\":[$m]}" >> "$GITHUB_OUTPUT"
 
   test:
@@ -76,6 +84,44 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash  # Git Bash on Windows, so the smoke checks below run everywhere
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Sync
+        run: uv sync
+      - name: Format check
+        run: uv run ruff format --check invariex tests
+      - name: Lint
+        run: uv run ruff check invariex tests
+      - name: Test
+        run: uv run pytest
+      - name: Smoke-check the bounded checker
+        run: |
+          uv run invariex check toctou && echo "unexpected: no counterexample" && exit 1 || echo "counterexample found (expected)"
+      - name: Smoke-check the MCP server
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | uv run invariex mcp > mcp.out
+          # grep the captured output: `| grep -q` exits early and races the server.
+          grep -q invariex_check mcp.out && echo "MCP tools listed"
+
+  # macOS: reported on the run and the commit, but not required by ci-ok (see the header).
+  test-macos:
+    needs: plan
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.macos == 'true'
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
     defaults:
       run:
         shell: bash  # Git Bash on Windows, so the smoke checks below run everywhere
