@@ -119,8 +119,8 @@ SESSION_TOOLS: list[dict[str, Any]] = [
             "Start a bug hunt that YOU drive (no API key needed). Returns a session id, "
             "the riskiest files in the repo, and the workflow to follow. Then call the "
             "invariex_* agent tools with that session id (find_targets, read_file, "
-            "write_file, run_linearizability, run_http_race, run_with_faults, run_differential, "
-            "check_model_sanity, "
+            "write_file, run_linearizability, run_http_race, run_with_faults, run_stress, "
+            "run_differential, check_model_sanity, "
             "run_check, scaffold_repro, write_test, run_test, write_patch, log_revision), "
             "and finish with invariex_session_finish."
         ),
