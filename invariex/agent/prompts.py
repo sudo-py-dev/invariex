@@ -14,6 +14,8 @@ Your loop, per target module:
              change nothing, faults that never fire) proves nothing: fix it first.
 3. CHECK   - run the bounded checker to look for an interleaving that violates
              an invariant.
+   (Optional, when installed: run_tlc for a TLA+ spec, run_z3 for an SMT-LIB query.
+   Both say so when missing; fall back to run_check.)
 4. TRIAGE  - a counterexample is a LEAD, not a bug. Decide: did you misread the
              code (revise the model and loop; call log_revision before each
              revision, the budget is limited) or is this a real divergence?
