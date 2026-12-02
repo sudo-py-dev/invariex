@@ -71,6 +71,10 @@ elif mode == "http_race":
         print(json.dumps(serve_and_run(req["cfg"]), default=repr))
     except ValueError as e:
         print(json.dumps({"error": str(e)}))
+elif mode == "mine":
+    import os
+    from invariex.invmine import mine_run
+    print(json.dumps(mine_run({**req["cfg"], "root": os.getcwd()}), default=repr))
 elif mode == "faults":
     import os
     from invariex.faults import check_faults
@@ -246,6 +250,14 @@ def sandbox_faults(
     return out
 
 
+def sandbox_mine(cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None) -> dict[str, Any]:
+    """Run a command's tests with the invariant tracer attached, inside the sandbox."""
+    out = _call({"mode": "mine", "cfg": cfg}, workdir, policy)
+    if "error" in out and "candidates" not in out:
+        raise RunnerError(out["error"])
+    return out
+
+
 __all__ = [
     "RunnerError",
     "SandboxUnavailable",
@@ -258,5 +270,6 @@ __all__ = [
     "sandbox_isolation",
     "sandbox_lin",
     "sandbox_lin_plans",
+    "sandbox_mine",
     "sanity_module",
 ]

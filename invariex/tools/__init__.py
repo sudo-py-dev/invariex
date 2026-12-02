@@ -17,6 +17,7 @@ from .http_race import RunHttpRace
 from .isolation import RunIsolation
 from .lean import LeanBuild, RunCheck, WriteLean
 from .linearizability import RunLinearizability
+from .mining import MineInvariants
 from .repro import RunTest, WritePatch, WriteTest
 from .sanity import CheckModelSanity
 from .stress import RunStress
@@ -30,6 +31,7 @@ __all__ = [
     "FindVariants",
     "Grep",
     "LeanBuild",
+    "MineInvariants",
     "ReadFile",
     "RunCheck",
     "RunDifferential",
