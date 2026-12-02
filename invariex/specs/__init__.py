@@ -39,8 +39,17 @@ def list_specs() -> list[str]:
 
 
 def load_model(spec: str) -> ConcurrencyModel:
-    """Load a ConcurrencyModel by short name or by full module path."""
+    """Load a built-in ConcurrencyModel by short name or `invariex.specs.*` path.
+
+    Arbitrary module paths are refused: importing one runs its import-time code
+    on the host, outside any sandbox.
+    """
     module_path = BUILTIN_SPECS.get(spec, spec)
+    allowed = set(BUILTIN_SPECS.values()) | set(list_specs())
+    if module_path not in allowed:
+        raise ValueError(
+            f"unknown spec {spec!r}: only built-in specs and invariex.specs.* modules are allowed"
+        )
     module = importlib.import_module(module_path)
     model = getattr(module, "MODEL", None)
     if not isinstance(model, ConcurrencyModel):

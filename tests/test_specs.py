@@ -25,3 +25,13 @@ def test_load_model_by_short_name_and_path_agree():
 def test_load_model_bad_name():
     with pytest.raises((ImportError, ValueError)):
         load_model("invariex.specs.does_not_exist")
+
+
+def test_load_model_refuses_outside_module_path():
+    import pytest
+
+    from invariex.specs import load_model
+
+    for bad in ("os", "json", "tests.conftest", "invariex.checker", "invariex.specs.nope", "../x"):
+        with pytest.raises(ValueError):
+            load_model(bad)
