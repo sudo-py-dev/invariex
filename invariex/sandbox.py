@@ -117,6 +117,20 @@ class SandboxResult:
     truncated: bool = False
     argv: list[str] = field(default_factory=list)
     disk_exceeded: bool = False  # killed for writing more than policy.max_work_mb
+    oom_killed: bool = False  # the cgroup scope hit MemoryMax and systemd killed the run
+
+    @property
+    def resource_killed(self) -> str:
+        """Why the run was killed for exceeding a sandbox budget, or ``""``.
+
+        Such a failure says nothing about the code under test, so it must never
+        count as a reproduction.
+        """
+        if self.disk_exceeded:
+            return "exceeded the work-dir disk budget (INVARIEX_SANDBOX_MAX_WORK_MB)"
+        if self.oom_killed:
+            return "exceeded the sandbox memory limit (cgroup MemoryMax)"
+        return ""
 
     @property
     def output(self) -> str:
@@ -410,9 +424,15 @@ def _cgroup_prefix(policy: SandboxPolicy) -> list[str]:
     key = (mem, policy.tasks_max, 0)
     if key not in _CG_CACHE:
         prefix = [
-            "systemd-run", "--user", "--scope", "--quiet", "--collect",
+            # No --collect: a failed scope must outlive its processes so its Result
+            # (oom-kill) can be read; _scope_result resets it. Clean scopes are GC'd.
+            "systemd-run", "--user", "--scope", "--quiet",
             "-p", f"MemoryMax={mem}M", "-p", "MemorySwapMax=0",
-            "-p", f"TasksMax={policy.tasks_max}", "--",
+            "-p", f"TasksMax={policy.tasks_max}",
+            # Pinned, not inherited: only `stop` both ends the run and records
+            # Result=oom-kill (`kill` and `continue` leave Result=success), and a
+            # host DefaultOOMPolicy=continue would otherwise hide budget kills.
+            "-p", "OOMPolicy=stop", "--",
         ]  # fmt: skip
         ok = False
         if shutil.which("systemd-run"):
@@ -443,6 +463,27 @@ def _cgroup_prefix(policy: SandboxPolicy) -> list[str]:
             )
         return []
     return list(prefix)
+
+
+def _scope_result(unit: str) -> str:
+    """The systemd Result of a finished scope (``oom-kill``, ...), then forget the unit."""
+    env = {"PATH": os.environ.get("PATH", ""), **cgroup_env()}
+    try:
+        out = subprocess.run(
+            ["systemctl", "--user", "show", "-p", "Result", "--value", unit],
+            capture_output=True, text=True, timeout=10, check=False, env=env,
+        ).stdout.strip()  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if out and out != "success":
+        try:  # best effort: a failed cleanup must not lose the result already read
+            subprocess.run(
+                ["systemctl", "--user", "reset-failed", unit],
+                capture_output=True, timeout=10, check=False, env=env,
+            )  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return out
 
 
 def dir_usage(path: str, limit: int | None = None) -> int:
@@ -520,6 +561,7 @@ def run_sandboxed(
     sec_fd: int | None = None
 
     cname = ""
+    scope = ""
     cleanup_container = False
     try:
         pass_fds: tuple[int, ...] = ()
@@ -527,6 +569,9 @@ def run_sandboxed(
             sec_fd = _seccomp_fd(policy)
             pass_fds = (sec_fd,) if sec_fd is not None else ()
             cg = _cgroup_prefix(policy)
+            if cg:
+                scope = f"invariex-{uuid.uuid4().hex[:12]}.scope"
+                cg = [*cg[:-1], f"--unit={scope}", "--"]
             full = [*cg, *_bwrap_argv(policy, work, argv, child_env, sec_fd)]
             popen_env: dict[str, str] | None = {"PATH": child_env["PATH"]}
             if cg:
@@ -588,6 +633,9 @@ def run_sandboxed(
         err_f.close()
         stdout, t1 = _read_capped(out_f.name, policy.max_output)
         stderr, t2 = _read_capped(err_f.name, policy.max_output)
+        oom = False
+        if scope and proc.returncode != 0 and not timed_out:
+            oom = _scope_result(scope) == "oom-kill"
         return SandboxResult(
             124 if timed_out else (125 if disk_exceeded else proc.returncode),
             stdout,
@@ -597,6 +645,7 @@ def run_sandboxed(
             truncated=t1 or t2,
             argv=full,
             disk_exceeded=disk_exceeded,
+            oom_killed=oom,
         )
     finally:
         if sec_fd is not None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import time
@@ -18,6 +19,11 @@ from invariex.sandbox import (
 )
 
 pytestmark = pytest.mark.sandbox
+
+# CI sets INVARIEX_TEST_REQUIRE_SANDBOX=bwrap,cgroup so these tests cannot pass by skipping.
+_REQUIRED = {x.strip() for x in os.environ.get("INVARIEX_TEST_REQUIRE_SANDBOX", "").split(",")}
+if "bwrap" in _REQUIRED and not _probe_bwrap():
+    raise RuntimeError("INVARIEX_TEST_REQUIRE_SANDBOX=bwrap but bubblewrap is not usable")
 
 needs_bwrap = pytest.mark.skipif(not _probe_bwrap(), reason="bubblewrap not usable here")
 BW = SandboxPolicy(backend="bwrap", timeout=20)
@@ -163,6 +169,7 @@ out = {
     "bpf": call(321 if x86 else 280, 0, 0, 0),
     "unshare_user": call(272 if x86 else 97, CLONE_NEWUSER),
     "mount": call(165 if x86 else 40, 0, 0, 0, 0, 0),
+    "pidfd_getfd": call(438, 0, 0, 0),
 }
 print(out)
 """
@@ -173,6 +180,8 @@ def test_bwrap_seccomp_blocks_dangerous_syscalls(repo):
     from invariex.seccomp import supported_arch
 
     if supported_arch() is None:
+        if "bwrap" in _REQUIRED:
+            pytest.fail(f"no seccomp filter for {os.uname().machine}")
         pytest.skip("no seccomp filter for this architecture")
     r = run_sandboxed([PY, "-c", _PROBE_SYSCALLS], repo, BW)
     import ast
@@ -387,6 +396,7 @@ def test_cgroup_prefix_limits_memory_and_tasks(monkeypatch):
     p = sb._cgroup_prefix(pol)
     assert p[:3] == ["systemd-run", "--user", "--scope"]
     assert "MemoryMax=1100M" in p and "TasksMax=64" in p and "MemorySwapMax=0" in p
+    assert "OOMPolicy=stop" in p
     assert p[-1] == "--"
 
 
@@ -407,3 +417,131 @@ def test_policy_from_env_reads_limits():
         }
     )
     assert (p.tmpfs_mb, p.max_work_mb, p.cgroup) == (32, 10, "require")
+
+
+# ---- real systemd cgroup scope (skipped where there is no user systemd) ------
+
+
+def _cgroup_usable() -> bool:
+    import invariex.sandbox as sb
+
+    try:
+        return _probe_bwrap() and bool(sb._cgroup_prefix(SandboxPolicy(cgroup="require")))
+    except SandboxUnavailable:
+        return False
+
+
+if "cgroup" in _REQUIRED and not _cgroup_usable():
+    raise RuntimeError("INVARIEX_TEST_REQUIRE_SANDBOX=cgroup but systemd-run --user is not usable")
+
+needs_cgroup = pytest.mark.skipif(
+    not _cgroup_usable(), reason="no bwrap + `systemd-run --user --scope` here"
+)
+# RLIMIT_AS stays per process; the cgroup is what caps the sum and the task count.
+CG = SandboxPolicy(backend="bwrap", timeout=60, cgroup="require", memory_mb=300, tmpfs_mb=16)
+
+_FORKS = """
+import os, time
+n = 0
+try:
+    for _ in range(200):
+        if os.fork() == 0:
+            time.sleep(3); os._exit(0)
+        n += 1
+except OSError as e:
+    print("blocked", n, e.errno)
+else:
+    print("forked", n)
+"""
+
+_MEM_SUM = """
+import subprocess, sys
+kid = "b = bytearray(150 << 20)\\nfor i in range(0, len(b), 4096): b[i] = 1\\n"
+kid += "import time; time.sleep(3)"
+ps = [subprocess.Popen([sys.executable, "-c", kid]) for _ in range(4)]
+codes = [p.wait() for p in ps]
+print(codes)
+sys.exit(1 if any(codes) else 0)  # a failed child must fail the workload
+"""
+
+
+@needs_cgroup
+def test_cgroup_caps_task_count(repo):
+    from dataclasses import replace
+
+    r = run_sandboxed([PY, "-c", _FORKS], repo, replace(CG, tasks_max=32))
+    out = r.stdout.split()
+    assert out and out[0] == "blocked" and int(out[1]) < 32, r.output
+
+
+@needs_cgroup
+def test_cgroup_caps_total_memory_and_reports_oom(repo):
+    from dataclasses import replace
+
+    # Each child (150 MB) is under its 300 MB RLIMIT_AS; four of them are not under
+    # the 316 MB MemoryMax. Without the cgroup this run succeeds.
+    r = run_sandboxed([PY, "-c", _MEM_SUM], repo, CG)
+    assert r.returncode != 0 and r.oom_killed, r
+    assert "memory" in r.resource_killed
+    ok = run_sandboxed([PY, "-c", _MEM_SUM], repo, replace(CG, cgroup="off", memory_mb=1024))
+    assert ok.returncode == 0 and not ok.oom_killed, ok.output
+
+
+@needs_cgroup
+def test_cgroup_ordinary_failure_is_not_oom(repo):
+    r = run_sandboxed(["sh", "-c", "exit 3"], repo, CG)
+    assert r.returncode == 3 and not r.oom_killed and r.resource_killed == ""
+
+
+@needs_cgroup
+def test_cgroup_timeout_kills_the_whole_tree(repo):
+    import subprocess as sp
+    from dataclasses import replace
+
+    tag = f"sleeper-{time.time_ns()}"
+    nap = "import time; time.sleep(1000)"
+    r = run_sandboxed(
+        ["sh", "-c", f"{PY} -c '{nap}' {tag} & {PY} -c '{nap}' {tag}"],
+        repo,
+        replace(CG, timeout=2),
+    )
+    assert r.timed_out
+    time.sleep(0.5)
+    left = sp.run(["pgrep", "-f", tag], capture_output=True, text=True)
+    assert left.stdout.strip() == ""
+
+
+# ---- a run killed for a budget is never a reproduction ----------------------
+
+
+@pytest.mark.parametrize(
+    "killed", [{"oom_killed": True}, {"disk_exceeded": True}], ids=["oom", "disk"]
+)
+def test_resource_killed_run_is_not_a_repro(repo, monkeypatch, killed):
+    from invariex.sandbox import SandboxResult
+    from invariex.tools import repro
+
+    res = SandboxResult(-15 if "oom_killed" in killed else 125, "", "", "bwrap", **killed)
+    monkeypatch.setattr(repro, "run_sandboxed", lambda *a, **k: res)
+    v = repro.verify_repro(repo, "true", runs=3)
+    assert not v.ok and "exceeded" in v.reason
+    tool = repro.RunTest(repo, SandboxPolicy(backend="none", allow_unsandboxed=True))
+    out = tool.run("true")
+    assert not out.ok and out.data["resource_killed"]
+
+
+def test_scope_result_survives_a_failed_cleanup(monkeypatch):
+    import subprocess as sp
+
+    import invariex.sandbox as sb
+
+    class Shown:
+        stdout = "oom-kill\n"
+
+    def fake_run(cmd, **kw):
+        if "reset-failed" in cmd:
+            raise sp.TimeoutExpired(cmd, 10)
+        return Shown()
+
+    monkeypatch.setattr(sb.subprocess, "run", fake_run)
+    assert sb._scope_result("invariex-x.scope") == "oom-kill"

@@ -4,10 +4,11 @@ bubblewrap isolates namespaces and mounts but installs no syscall filter, so the
 sandboxed code reaches the whole kernel. Most public sandbox escapes (and most
 kernel local-privilege-escalation bugs) go through a short list of syscalls that a
 test run never needs: io_uring, bpf, perf events, keyrings, mount/namespace calls,
-ptrace and cross-process memory access. This module builds a classic-BPF program
-that returns ``EPERM`` for those, and ``ENOSYS`` for ``clone3`` (whose flags cannot
-be inspected; libc falls back to ``clone``). ``clone`` with ``CLONE_NEWUSER`` is
-refused so the code cannot open a fresh user namespace to regain capabilities.
+ptrace, cross-process memory access and fd theft (``pidfd_getfd``). This module
+builds a classic-BPF program that returns ``EPERM`` for those, and ``ENOSYS`` for
+``clone3`` (whose flags cannot be inspected; libc falls back to ``clone``).
+``clone`` with ``CLONE_NEWUSER`` is refused so the code cannot open a fresh user
+namespace to regain capabilities.
 
 Only x86_64 and aarch64 are supported. Elsewhere :func:`build_filter` returns
 ``None`` and the caller decides what to do. The filter also kills the process if
@@ -34,7 +35,7 @@ _CLONE_NEWUSER = 0x10000000
 
 # Names are kept for readability; numbers are per-architecture.
 _DENY_X86_64 = {
-    "ptrace": 101, "process_vm_readv": 310, "process_vm_writev": 311,
+    "ptrace": 101, "process_vm_readv": 310, "process_vm_writev": 311, "pidfd_getfd": 438,
     "keyctl": 250, "add_key": 248, "request_key": 249,
     "bpf": 321, "perf_event_open": 298, "userfaultfd": 323,
     "io_uring_setup": 425, "io_uring_enter": 426, "io_uring_register": 427,
@@ -51,7 +52,7 @@ _DENY_X86_64 = {
     "lookup_dcookie": 212, "syslog": 103,
 }  # fmt: skip
 _DENY_AARCH64 = {
-    "ptrace": 117, "process_vm_readv": 270, "process_vm_writev": 271,
+    "ptrace": 117, "process_vm_readv": 270, "process_vm_writev": 271, "pidfd_getfd": 438,
     "keyctl": 219, "add_key": 217, "request_key": 218,
     "bpf": 280, "perf_event_open": 241, "userfaultfd": 282,
     "io_uring_setup": 425, "io_uring_enter": 426, "io_uring_register": 427,
