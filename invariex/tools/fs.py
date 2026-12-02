@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ..untrusted import scan, wrap
 from .base import Tool, ToolResult, register
 
 
@@ -44,7 +45,12 @@ class ReadFile(Tool):
         hi = end if end else len(lines)
         chunk = lines[lo:hi]
         numbered = "\n".join(f"{lo + i + 1}\t{ln}" for i, ln in enumerate(chunk))
-        return ToolResult(True, numbered, {"path": path, "lines": len(chunk)})
+        warnings = scan(numbered, path)
+        return ToolResult(
+            True,
+            wrap(numbered, path),
+            {"path": path, "lines": len(chunk), "injection": warnings},
+        )
 
 
 @register
@@ -76,10 +82,17 @@ class Grep(Tool):
                     if rx.search(line):
                         hits.append(f"{f.relative_to(base)}:{n}: {line.strip()}")
                         if len(hits) >= max_results:
-                            return ToolResult(True, "\n".join(hits), {"truncated": True})
+                            return self._done(hits, {"truncated": True})
             except OSError:
                 continue
-        return ToolResult(True, "\n".join(hits) or "(no matches)", {"count": len(hits)})
+        return self._done(hits, {"count": len(hits)})
+
+    @staticmethod
+    def _done(hits: list[str], data: dict) -> ToolResult:
+        body = "\n".join(hits)
+        if not hits:
+            return ToolResult(True, "(no matches)", data)
+        return ToolResult(True, wrap(body, "grep"), {**data, "injection": scan(body, "grep")})
 
 
 @register
