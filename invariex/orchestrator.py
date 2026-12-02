@@ -192,6 +192,8 @@ class Orchestrator:
                 model_validation=cand.model_validation,
                 fix_verification=cand.fix_verification,
                 model_revisions=cand.model_revisions,
+                schedule=format_schedule(trace) if trace else "",
+                trace=[{k: s.get(k) for k in ("thread", "op", "kind")} for s in trace],
             )
         )
         self.store.save(job)

@@ -26,6 +26,7 @@ def to_markdown(job: Job) -> str:
         _PREAMBLE,
         "",
     ]
+    lines += _summary_section(job)
     lines += _warnings_section(job)
     leads = [c for c in job.candidates if not c.proven and c.counterexample]
     if not job.findings:
@@ -48,9 +49,75 @@ def to_markdown(job: Job) -> str:
             "",
             f.description,
             "",
+            *_schedule_block(f),
+            *_reproduce_block(f),
         ]
     lines += _leads_section(leads)
     return "\n".join(lines)
+
+
+def _summary_section(job: Job) -> list[str]:
+    leads = [c for c in job.candidates if not c.proven and c.counterexample]
+    sev: dict[str, int] = {}
+    for f in job.findings:
+        sev[f.severity.value] = sev.get(f.severity.value, 0) + 1
+    verified = sum(
+        1 for f in job.findings if (f.fix_verification or {}).get("status") == "verified"
+    )
+    validated = sum(
+        1 for f in job.findings if (f.model_validation or {}).get("status") == "validated"
+    )
+    by_sev = ", ".join(f"{n} {s}" for s, n in sorted(sev.items())) or "none"
+    out = [
+        "## Summary",
+        "",
+        "| | |",
+        "|---|---|",
+        f"| Proven findings | {len(job.findings)} ({by_sev}) |",
+        f"| Unproven leads | {len(leads)} |",
+        f"| Models validated against the code | {validated}/{len(job.findings)} |",
+        f"| Fixes verified (fail -> pass) | {verified}/{len(job.findings)} |",
+        f"| Model checks / revisions used | {job.calls_used}/{job.budget_calls} |",
+        f"| Model | `{job.model_version}` |",
+        "",
+    ]
+    if job.findings:
+        out += ["| # | Severity | Target | Impact | Fix |", "|---|---|---|---|---|"]
+        for i, f in enumerate(job.findings, 1):
+            fix = (f.fix_verification or {}).get("status", "none")
+            out.append(f"| {i} | {f.severity.value} | `{f.target}` | {f.impact.value} | {fix} |")
+        out.append("")
+    return out
+
+
+def _schedule_block(f) -> list[str]:
+    if not f.trace:
+        return []
+    out = ["**Interleaving that triggers it**", ""]
+    for n, s in enumerate(f.trace, 1):
+        kind = s.get("kind", "op")
+        who = f"thread {s['thread']}" if kind != "fault" else "environment"
+        out.append(f"{n}. {who}: `{s['op']}`" + (" (crash)" if kind == "crash" else ""))
+    return [*out, ""]
+
+
+def _reproduce_block(f) -> list[str]:
+    if not f.repro_command:
+        return []
+    out = [
+        "**Reproduce** (fails every run on the unmodified code)",
+        "",
+        "```sh",
+        f.repro_command,
+        "```",
+        "",
+    ]
+    if f.patch_path and (f.fix_verification or {}).get("status") == "verified":
+        out += [
+            f"Apply the verified fix with `git apply {f.patch_path}`, then re-run the command.",
+            "",
+        ]
+    return out
 
 
 def _warnings_section(job: Job) -> list[str]:
