@@ -6,6 +6,7 @@ import os
 import socket
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -276,7 +277,7 @@ def test_copy_tree_drops_credential_files(tmp_path):
     dest = copy_tree(str(tmp_path))
     try:
         found = {
-            os.path.relpath(os.path.join(d, f), dest)
+            Path(os.path.relpath(os.path.join(d, f), dest)).as_posix()
             for d, _, fs in os.walk(dest, followlinks=False)
             for f in fs
         }
@@ -287,6 +288,7 @@ def test_copy_tree_drops_credential_files(tmp_path):
     assert found == {".env.example", "app.py", "id_rsa.pub", "sub/keep.txt"}
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="bind mounts are a bwrap (Linux) feature")
 def test_check_bind_refuses_home_sockets_and_proc(tmp_path, monkeypatch):
     from pathlib import Path
 
@@ -596,3 +598,23 @@ def test_unsandboxed_run_works_on_this_os(repo):
         SandboxPolicy(**{**pol.__dict__, "timeout": 2}),
     )
     assert slow.timed_out and time.time() - t < 20
+
+
+def test_split_command_keeps_windows_paths(monkeypatch):
+    import invariex.sandbox as sb
+
+    py = r"D:\a\repo\.venv\Scripts\python.exe"
+    monkeypatch.setattr(sb, "IS_WINDOWS", True)
+    assert sb.split_command(f"{py} -c 'raise SystemExit(\"boom\")'") == [
+        py,
+        "-c",
+        'raise SystemExit("boom")',
+    ]
+    assert sb.split_command(r'"C:\Program Files\py.exe" -m pytest tests\t.py') == [
+        r"C:\Program Files\py.exe",
+        "-m",
+        "pytest",
+        r"tests\t.py",
+    ]
+    monkeypatch.setattr(sb, "IS_WINDOWS", False)
+    assert sb.split_command("python -c 'print(1)'") == ["python", "-c", "print(1)"]

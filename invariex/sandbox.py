@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -572,6 +573,25 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         proc.kill()
 
 
+def split_command(command: str) -> list[str]:
+    """Split a command line into argv the way the host's shell would.
+
+    POSIX ``shlex`` treats ``\\`` as an escape, which mangles Windows paths
+    (``D:\\a\\python.exe`` -> ``D:apython.exe``). On Windows, split without
+    escapes and drop the outer quotes ourselves.
+    """
+    if not IS_WINDOWS:
+        return shlex.split(command)
+    parts = shlex.split(command, posix=False)
+    return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'" else p for p in parts]
+
+
+def _host_env(child_env: dict[str, str]) -> dict[str, str]:
+    """What the wrapper process (bwrap, docker, podman) itself needs to start."""
+    keep = ("PATH", *(_ENV_ALLOW_WINDOWS if IS_WINDOWS else ()))
+    return {k: child_env[k] for k in keep if k in child_env}
+
+
 def shell_argv(command: str, policy: SandboxPolicy | None = None) -> list[str]:
     """argv that runs ``command`` through the shell the sandboxed process will have.
 
@@ -634,14 +654,14 @@ def run_sandboxed(
                 scope = f"invariex-{uuid.uuid4().hex[:12]}.scope"
                 cg = [*cg[:-1], f"--unit={scope}", "--"]
             full = [*cg, *_bwrap_argv(policy, work, argv, child_env, sec_fd)]
-            popen_env: dict[str, str] | None = {"PATH": child_env["PATH"]}
+            popen_env: dict[str, str] | None = _host_env(child_env)
             if cg:
                 popen_env.update(cgroup_env())
             cwd = None
         elif backend in ("podman", "docker"):
             cname = f"invariex-{uuid.uuid4().hex[:12]}"
             full = _container_argv(policy, backend, work, argv, child_env, cname)
-            popen_env, cwd = {"PATH": child_env["PATH"]}, None
+            popen_env, cwd = _host_env(child_env), None
         else:
             full, popen_env, cwd = argv, child_env, work
             popen_env = {**child_env, "HOME": work}
@@ -660,7 +680,9 @@ def run_sandboxed(
                 **_popen_platform_kwargs(policy),
             )
         except FileNotFoundError as e:
-            return SandboxResult(127, "", f"command not found: {e}", backend, argv=full)
+            # Windows' message does not name the program; say which one it was.
+            msg = f"command not found: {full[0]}: {e}"
+            return SandboxResult(127, "", msg, backend, argv=full)
         disk_limit = (
             dir_usage(work) + policy.max_work_mb * 1024 * 1024 if policy.max_work_mb > 0 else None
         )

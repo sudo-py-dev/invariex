@@ -11,14 +11,20 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..harness import PLACEHOLDER_MARKER
-from ..sandbox import SandboxPolicy, SandboxUnavailable, copy_tree, run_sandboxed, shell_argv
+from ..sandbox import (
+    SandboxPolicy,
+    SandboxUnavailable,
+    copy_tree,
+    run_sandboxed,
+    shell_argv,
+    split_command,
+)
 from .base import Tool, ToolResult, register
 from .fs import _resolve
 
@@ -175,7 +181,7 @@ def verify_repro(
     unrelated and is rejected.
     """
     try:
-        argv = shlex.split(command)
+        argv = split_command(command)
     except ValueError as e:
         return ReproVerdict(False, f"unparseable command: {e}")
     if not argv:
@@ -285,7 +291,7 @@ def verify_fix(
             proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
             if proc.returncode != 0:
                 return FixVerdict("failed", f"patch does not apply: {proc.stderr.strip()[-300:]}")
-        argv = shlex.split(repro_command)
+        argv = split_command(repro_command)
         if not argv or shutil.which(argv[0]) is None:
             return FixVerdict("unverified", "reproduction runner is not available")
         policy = replace(policy or SandboxPolicy.from_env(), timeout=timeout)

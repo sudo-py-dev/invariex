@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .languages import for_extension
@@ -211,7 +211,7 @@ def find_targets(repo: str, limit: int = 10, include_tests: bool = False) -> lis
     found: list[Target] = []
     docs: list[Target] = []
     for p in sorted(base.rglob("*")):
-        rel = p.relative_to(base)
+        rel = PurePosixPath(p.relative_to(base).as_posix())  # same report on every OS
         if not p.is_file() or _SKIP_DIRS & set(rel.parts):
             continue
         t = analyze_file(p, rel)

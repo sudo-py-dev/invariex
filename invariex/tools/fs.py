@@ -80,7 +80,7 @@ class Grep(Tool):
             try:
                 for n, line in enumerate(f.read_text("utf-8", "replace").splitlines(), 1):
                     if rx.search(line):
-                        hits.append(f"{f.relative_to(base)}:{n}: {line.strip()}")
+                        hits.append(f"{f.relative_to(base).as_posix()}:{n}: {line.strip()}")
                         if len(hits) >= max_results:
                             return self._done(hits, {"truncated": True})
             except OSError:

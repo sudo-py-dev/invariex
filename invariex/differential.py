@@ -23,12 +23,11 @@ from __future__ import annotations
 
 import json
 import random
-import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .sandbox import SandboxPolicy, SandboxUnavailable, run_sandboxed
+from .sandbox import SandboxPolicy, SandboxUnavailable, run_sandboxed, split_command
 
 Case = Any
 Compare = Callable[[Any, Any], bool]
@@ -72,7 +71,7 @@ class SubprocessReal:
     def __init__(
         self, command: str, workdir: str, timeout: int = 300, policy: SandboxPolicy | None = None
     ) -> None:
-        self.argv = shlex.split(command)
+        self.argv = split_command(command)
         self.workdir = workdir
         self.timeout = timeout
         self.policy = replace(policy or SandboxPolicy.from_env(), timeout=timeout)

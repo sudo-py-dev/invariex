@@ -13,7 +13,7 @@ def _rel(tool: Tool, path: str) -> str | None:
         p = _resolve(tool.workdir, path)
     except ValueError:
         return None
-    return str(p.relative_to(_resolve(tool.workdir, ".")))
+    return p.relative_to(_resolve(tool.workdir, ".")).as_posix()
 
 
 @register
