@@ -20,6 +20,9 @@ Your loop, per target module:
 0d. STRESS - run run_stress on the repo's existing tests: Go under -race, C/C++/Rust under
              TSan, Python with a tiny switch interval and random yields. A RACE or FLAKY
              verdict is a lead with its repro command; CLEAN is evidence only.
+0e. ISOLATION - for code that runs database transactions (read then write), record the
+             transactions and run run_isolation: it names G0, G1c, G-single, G2 and lost
+             update from the dependency cycle. No anomaly is evidence only.
 1. INTENT  - read the code, docs and the user's hint; write intended behavior
              as a small state-machine model (Spec + Model) with invariants.
 2. VALIDATE- before trusting the model, run run_differential to compare it with

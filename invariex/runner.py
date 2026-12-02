@@ -92,6 +92,16 @@ elif mode == "lin":
         print(json.dumps({"error": str(e)}))
         raise SystemExit(0)
     print(json.dumps(rep.to_dict(), default=repr))
+elif mode == "isolation":
+    from invariex.isolation import find_anomalies, sqlite_rmw_history
+    cfg = req["cfg"]
+    try:
+        hist = sqlite_rmw_history(cfg["immediate"], cfg["workers"], cfg["rounds"])
+        out = find_anomalies(hist)
+        out["history"] = hist
+        print(json.dumps(out, default=repr))
+    except ValueError as e:
+        print(json.dumps({"error": str(e)}))
 """
 
 
@@ -206,6 +216,16 @@ def sandbox_lin(
     return out
 
 
+def sandbox_isolation(
+    cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None
+) -> dict[str, Any]:
+    """Record real SQLite transactions and check them, both inside the sandbox."""
+    out = _call({"mode": "isolation", "cfg": cfg}, workdir, policy)
+    if "error" in out and "ok" not in out:
+        raise RunnerError(out["error"])
+    return out
+
+
 def sandbox_http_race(
     cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None
 ) -> dict[str, Any]:
@@ -235,6 +255,7 @@ __all__ = [
     "sandbox_diff",
     "sandbox_faults",
     "sandbox_http_race",
+    "sandbox_isolation",
     "sandbox_lin",
     "sandbox_lin_plans",
     "sanity_module",

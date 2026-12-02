@@ -291,6 +291,7 @@ def test_session_refuses_to_run_client_code_without_a_sandbox(tmp_path, monkeypa
             {"command": "python evil.py", "faults": [{"syscall": "fsync", "errno": "EIO"}]},
         ),
         ("invariex_run_stress", {"language": "python", "command": "evil.py"}),
+        ("invariex_run_isolation", {"scenario": "sqlite_rmw"}),
     ]:
         out = dispatch(name, {"session": sid, **args})
         assert out["isError"] and "refus" in out["content"][0]["text"], (name, out)
