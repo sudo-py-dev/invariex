@@ -134,3 +134,65 @@ def test_untrusted_model_runs_in_sandbox_not_in_process(tmp_path):
     res = registry["run_check"](str(tmp_path), BW).run(spec_module="evil_spec")
     assert res.ok, res.content
     assert not marker.exists()  # write landed in the throwaway copy / was blocked
+
+
+# ---- syscall filter and capabilities ----------------------------------------
+
+
+def test_seccomp_filter_shape():
+    from invariex.seccomp import build_filter
+
+    for arch in ("x86_64", "aarch64"):
+        prog = build_filter(arch)
+        assert prog and len(prog) % 8 == 0
+    assert build_filter("riscv64") is None
+
+
+_PROBE_SYSCALLS = """
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+def call(n, *a):
+    ctypes.set_errno(0)
+    r = libc.syscall(n, *a)
+    return ctypes.get_errno() if r == -1 else 0
+import platform
+x86 = platform.machine() == "x86_64"
+CLONE_NEWUSER = 0x10000000
+out = {
+    "io_uring_setup": call(425, 0, 0),
+    "bpf": call(321 if x86 else 280, 0, 0, 0),
+    "unshare_user": call(272 if x86 else 97, CLONE_NEWUSER),
+    "mount": call(165 if x86 else 40, 0, 0, 0, 0, 0),
+}
+print(out)
+"""
+
+
+@needs_bwrap
+def test_bwrap_seccomp_blocks_dangerous_syscalls(repo):
+    from invariex.seccomp import supported_arch
+
+    if supported_arch() is None:
+        pytest.skip("no seccomp filter for this architecture")
+    r = run_sandboxed([PY, "-c", _PROBE_SYSCALLS], repo, BW)
+    import ast
+
+    got = ast.literal_eval(r.stdout.strip() or "{}")
+    assert got and all(v == 1 for v in got.values()), r.output  # EPERM
+
+
+@needs_bwrap
+def test_bwrap_seccomp_can_be_disabled_and_normal_code_still_runs(repo):
+    from dataclasses import replace
+
+    r = run_sandboxed([PY, "-c", "import subprocess,os;print(os.getpid()>0)"], repo, BW)
+    assert r.stdout.strip() == "True", r.output
+    off = run_sandboxed(["true"], repo, replace(BW, seccomp=False))
+    assert off.returncode == 0
+
+
+@needs_bwrap
+def test_bwrap_drops_capabilities(repo):
+    code = "print([l for l in open('/proc/self/status') if l.startswith('CapEff')][0].split()[1])"
+    r = run_sandboxed([PY, "-c", code], repo, BW)
+    assert r.stdout.strip() == "0" * 16, r.output

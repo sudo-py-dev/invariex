@@ -32,6 +32,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .seccomp import build_filter
+
 WORKDIR_IN_SANDBOX = "/work"
 _STRONG = ("bwrap", "podman", "docker")
 
@@ -59,6 +61,7 @@ class SandboxPolicy:
     allow_unsandboxed: bool = False
     image: str = ""  # container image for podman/docker (must contain the runner)
     extra_ro_binds: tuple[str, ...] = ()  # read-only mounts, e.g. a toolchain under $HOME
+    seccomp: bool = True  # bwrap: deny io_uring/bpf/mount/ptrace/... (see invariex.seccomp)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> SandboxPolicy:
@@ -71,6 +74,8 @@ class SandboxPolicy:
             in {"1", "true", "yes", "on"},
             image=env.get("INVARIEX_SANDBOX_IMAGE", ""),
             extra_ro_binds=binds,
+            seccomp=env.get("INVARIEX_SANDBOX_SECCOMP", "1").strip().lower()
+            not in {"0", "false", "no", "off"},
         )
 
 
@@ -222,12 +227,32 @@ def _is_under(path: str, root: str) -> bool:
     return p == r or r in p.parents
 
 
+def _seccomp_fd(policy: SandboxPolicy) -> int | None:
+    """An fd holding the BPF deny-list for ``bwrap --seccomp``, or None (off/unsupported)."""
+    prog = build_filter() if policy.seccomp else None
+    if prog is None:
+        return None
+    fd = os.memfd_create("invariex-seccomp")
+    os.write(fd, prog)
+    os.lseek(fd, 0, os.SEEK_SET)
+    return fd
+
+
 def _bwrap_argv(
-    policy: SandboxPolicy, work: str, argv: list[str], env: dict[str, str]
+    policy: SandboxPolicy,
+    work: str,
+    argv: list[str],
+    env: dict[str, str],
+    seccomp_fd: int | None = None,
 ) -> list[str]:
     cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv"]
+    cmd += ["--cap-drop", "ALL"]
+    if seccomp_fd is not None:
+        cmd += ["--seccomp", str(seccomp_fd)]
     for k, v in env.items():
         cmd += ["--setenv", k, v]
+    # tmpfs first: a toolchain mounted under /tmp (e.g. a venv) must not be hidden by it.
+    cmd += ["--tmpfs", "/tmp", "--dir", "/tmp/home"]
     mounted: list[str] = []
     for p in (*_SYSTEM_RO, *_python_prefixes(), *policy.extra_ro_binds):
         if Path(p).is_symlink():
@@ -237,7 +262,7 @@ def _bwrap_argv(
         elif Path(p).exists() and not any(_is_under(p, m) for m in mounted):
             cmd += ["--ro-bind", p, p]
             mounted.append(p)
-    cmd += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--dir", "/tmp/home"]
+    cmd += ["--dev", "/dev", "--proc", "/proc"]
     cmd += ["--bind", work, WORKDIR_IN_SANDBOX, "--chdir", WORKDIR_IN_SANDBOX]
     return [*cmd, *argv]
 
@@ -304,9 +329,13 @@ def run_sandboxed(
     out_f = tempfile.NamedTemporaryFile(prefix="invariex-out-", delete=False)
     err_f = tempfile.NamedTemporaryFile(prefix="invariex-err-", delete=False)
     child_env = scrubbed_env(env)
+    sec_fd: int | None = None
     try:
+        pass_fds: tuple[int, ...] = ()
         if backend == "bwrap":
-            full = _bwrap_argv(policy, work, argv, child_env)
+            sec_fd = _seccomp_fd(policy)
+            pass_fds = (sec_fd,) if sec_fd is not None else ()
+            full = _bwrap_argv(policy, work, argv, child_env, sec_fd)
             popen_env: dict[str, str] | None = {"PATH": child_env["PATH"]}
             cwd = None
         elif backend in ("podman", "docker"):
@@ -325,6 +354,7 @@ def run_sandboxed(
                 stdout=out_f,
                 stderr=err_f,
                 preexec_fn=_limits(policy),
+                pass_fds=pass_fds,
             )
         except FileNotFoundError as e:
             return SandboxResult(127, "", f"command not found: {e}", backend, argv=full)
@@ -351,6 +381,8 @@ def run_sandboxed(
             argv=full,
         )
     finally:
+        if sec_fd is not None:
+            os.close(sec_fd)
         for f in (out_f, err_f):
             try:
                 f.close()
