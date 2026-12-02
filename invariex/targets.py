@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .languages import for_extension
+from .lockdiscipline import analyze_source
 from .untrusted import reveal_hidden, scan
 
 # name -> (weight, regex). Heavier weights are stronger signs of a real race or
@@ -105,6 +106,19 @@ _SKIP_DIRS = {
 _DOC_EXT = {".md", ".rst", ".txt", ".adoc"}
 MAX_FILE_BYTES = 400_000
 
+# Lock discipline: a field used both with and without its lock outranks plain lock users.
+DISCIPLINE_BASE = 30
+DISCIPLINE_EXTRA = 6
+DISCIPLINE_FIELDS_CAP = 4
+
+# Stated lock intent: Java/Kotlin @GuardedBy, Clang thread-safety attributes, Python comments.
+_GUARDED = re.compile(
+    r"@GuardedBy\(\s*[\"']?([\w.]+)|\b(?:PT_)?GUARDED_BY\(\s*([\w.]+)|"
+    r"\bREQUIRES(?:_SHARED)?\(\s*([\w.]+)|\bEXCLUDES\(\s*([\w.]+)|"
+    r"\b(?:guarded[_ ]by)\b[:=(]?\s*[\"']?([\w.]+)",
+    re.I,
+)
+
 
 @dataclass
 class Hit:
@@ -167,6 +181,13 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
         is_test=_is_test_path(rel),
     )
     scored: list[tuple[int, Hit]] = []
+    guarded_intents: list[Hit] = []
+    disc = analyze_source(text) if path.suffix.lower() == ".py" and not is_doc else []
+    for r in disc:
+        h = Hit(r.unguarded[0].line, "lock-discipline", r.text())
+        scored.append((10, h))
+    if disc:
+        t.signals["lock-discipline"] = len(disc)
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or len(line) > 400:
@@ -176,6 +197,11 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
                 if rx.search(line):
                     t.signals[kind] = t.signals.get(kind, 0) + 1
                     scored.append((weight, Hit(n, kind, reveal_hidden(line)[:160])))
+        if not is_doc and (g := _GUARDED.search(line)):
+            lock = next(x for x in g.groups() if x)
+            guarded_intents.append(Hit(n, "guarded-by", f"guarded by {lock}: {line[:140]}"))
+            t.signals["guarded-by"] = t.signals.get("guarded-by", 0) + 1
+            scored.append((3, Hit(n, "guarded-by", reveal_hidden(line)[:160])))
         if _INTENT.search(line) and (is_doc or (_COMMENT.match(raw) and _looks_like_comment(raw))):
             t.intents.append(Hit(n, "intent", reveal_hidden(line)[:200]))
         elif t.is_test and _TEST_NAME.search(line):
@@ -183,15 +209,20 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
     if not scored and not (is_doc and t.intents):
         return None
     weights = {k: v[0] for k, v in SIGNALS.items()}
+    weights["guarded-by"] = 3
+    n_disc = t.signals.pop("lock-discipline", 0)
     # Diminishing returns per kind (so 200 `.send(` calls do not outrank one real hazard),
     # and a bonus for files mixing several kinds of hazard.
     t.score = sum(weights[k] * min(c, 5) for k, c in t.signals.items())
     t.score += 3 * max(0, len(t.signals) - 1)
+    if n_disc:
+        t.signals["lock-discipline"] = n_disc
+        t.score += DISCIPLINE_BASE + DISCIPLINE_EXTRA * (min(n_disc, DISCIPLINE_FIELDS_CAP) - 1)
     if t.is_test:
         t.score //= 3  # tests mention primitives; the code under test is the target
     scored.sort(key=lambda x: (-x[0], x[1].line))
     t.hits = sorted((h for _, h in scored[:max_hits]), key=lambda h: h.line)
-    t.intents = t.intents[:max_intents]
+    t.intents = (guarded_intents + t.intents)[:max_intents]
     t.warnings = scan(text, str(rel))
     return t
 
