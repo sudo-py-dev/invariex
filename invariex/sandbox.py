@@ -185,7 +185,14 @@ def _python_prefixes() -> list[str]:
     """Where the interpreter and this package live, so the runner works inside."""
     import invariex
 
-    paths = {sys.prefix, sys.base_prefix, str(Path(invariex.__file__).resolve().parent.parent)}
+    real_exe = Path(sys.executable).resolve()  # a venv python links to the real interpreter
+    paths = {
+        sys.prefix,
+        sys.base_prefix,
+        sys.base_exec_prefix,
+        str(real_exe.parent.parent),
+        str(Path(invariex.__file__).resolve().parent.parent),
+    }
     return sorted(p for p in paths if p and Path(p).exists())
 
 
