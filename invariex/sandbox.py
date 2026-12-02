@@ -42,9 +42,28 @@ _STRONG = ("bwrap", "podman", "docker")
 # cloud credentials, SSH agent sockets) is dropped.
 _ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ")
 
-_COPY_IGNORE = shutil.ignore_patterns(
+_COPY_IGNORE_BASE = shutil.ignore_patterns(
     ".git", ".invariex", "node_modules", "target", ".venv", "venv", "__pycache__", ".tox"
 )
+
+# Credential files that must not enter the throwaway copy. The network is off, but the
+# captured stdout/stderr goes back to the caller (and from there to an LLM or a report),
+# so anything readable in the copy can leave through the output channel.
+_SECRET_NAMES = (
+    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
+    "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".yarnrc*", ".netrc",
+    "_netrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf",
+    "credentials.json", "service-account*.json", "*.tfstate", ".aws", ".ssh", ".gnupg",
+    ".docker", ".kube", ".azure",
+)  # fmt: skip
+_SECRET_OK_SUFFIXES = (".example", ".sample", ".template", ".dist", ".pub")
+_secret_match = shutil.ignore_patterns(*_SECRET_NAMES)
+
+
+def _copy_ignore(directory: str, names: list[str]) -> set[str]:
+    skip = set(_COPY_IGNORE_BASE(directory, names))
+    skip |= {n for n in _secret_match(directory, names) if not n.endswith(_SECRET_OK_SUFFIXES)}
+    return skip
 
 
 class SandboxUnavailable(RuntimeError):
@@ -183,7 +202,7 @@ def scrubbed_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 def copy_tree(src: str) -> str:
     """Copy a repo into a fresh temp dir; the original is never written."""
     dest = tempfile.mkdtemp(prefix="invariex-sbx-")
-    shutil.copytree(src, dest, ignore=_COPY_IGNORE, dirs_exist_ok=True, symlinks=True)
+    shutil.copytree(src, dest, ignore=_copy_ignore, dirs_exist_ok=True, symlinks=True)
     return dest
 
 
@@ -214,12 +233,11 @@ _SYSTEM_RO = (
     "/etc/ld.so.cache",
     "/etc/ld.so.conf",
     "/etc/ld.so.conf.d",
-    "/etc/ssl",
+    "/etc/ssl/certs",  # not all of /etc/ssl: it holds private/ (server keys)
     "/etc/localtime",
     "/etc/passwd",
     "/etc/group",
     "/etc/nsswitch.conf",
-    "/etc/resolv.conf",
 )
 
 
@@ -239,6 +257,38 @@ def _seccomp_fd(policy: SandboxPolicy) -> int | None:
     return fd
 
 
+_FORBIDDEN_BIND_ROOTS = ("/proc", "/sys", "/dev", "/run", "/var/run", "/var/lib", "/root", "/boot")
+_FORBIDDEN_BIND_NAMES = ("docker.sock", "podman.sock", "containerd.sock", "shadow", "sudoers")
+_SECRET_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".netrc")
+
+
+def check_bind(path: str) -> None:
+    """Refuse a read-only mount that would expose the host (home, sockets, /proc, ...).
+
+    Applies to ``INVARIEX_SANDBOX_RO_BINDS`` and to the interpreter prefixes the runner
+    mounts: a venv or checkout that *is* ``$HOME`` (or ``/``) would hand the code every
+    key and token the home directory holds.
+    """
+    real = Path(path).resolve()
+    home = Path.home().resolve()
+    if real == Path("/") or real == home or real in home.parents:
+        raise SandboxUnavailable(
+            f"refusing to mount '{path}': it is or contains the home directory"
+        )
+    for root in _FORBIDDEN_BIND_ROOTS:
+        r = Path(root)
+        if real == r or r in real.parents:
+            raise SandboxUnavailable(f"refusing to mount '{path}': under {root}")
+    if real.name in _FORBIDDEN_BIND_NAMES or any(
+        part in _SECRET_DIRS for part in real.relative_to(real.anchor).parts
+    ):
+        raise SandboxUnavailable(f"refusing to mount '{path}': credentials or a control socket")
+    # An ancestor of a well-known secret dir (e.g. mounting a directory holding ~/.ssh).
+    for d in _SECRET_DIRS:
+        if (home / d).exists() and (real == home / d or real in (home / d).parents):
+            raise SandboxUnavailable(f"refusing to mount '{path}': contains ~/{d}")
+
+
 def _bwrap_argv(
     policy: SandboxPolicy,
     work: str,
@@ -256,6 +306,8 @@ def _bwrap_argv(
     cmd += ["--tmpfs", "/tmp", "--dir", "/tmp/home"]
     mounted: list[str] = []
     for p in (*_SYSTEM_RO, *_python_prefixes(), *policy.extra_ro_binds):
+        if p not in _SYSTEM_RO:
+            check_bind(p)
         if Path(p).is_symlink():
             # Merged-/usr systems: /bin, /lib, /lib64 are symlinks into /usr. Recreate
             # the link rather than mounting through it, or the dynamic loader is missing.
