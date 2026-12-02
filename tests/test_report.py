@@ -55,3 +55,48 @@ def test_write_reports_emits_both_files(tmp_path):
     sarif = json.loads(open(paths["sarif"]).read())
     assert sarif["runs"][0]["results"]
     assert "invariex report" in open(paths["markdown"]).read()
+
+
+def _traced_job():
+    job = _job_with_finding()
+    f = job.findings[0]
+    f.trace = [
+        {"thread": 0, "op": "read", "kind": "op"},
+        {"thread": -1, "op": "leader_change", "kind": "fault"},
+        {"thread": 1, "op": "write", "kind": "op"},
+    ]
+    f.schedule = "T0:read -> !leader_change -> T1:write"
+    f.repro_command = "cargo test --test repro"
+    f.fix_verification = {"status": "verified", "repro_runs_passing": 3}
+    f.patch_path = ".invariex/fix.patch"
+    job.calls_used = 4
+    return job
+
+
+def test_markdown_has_summary_schedule_and_reproduce():
+    md = to_markdown(_traced_job())
+    assert "## Summary" in md and "Fixes verified (fail -> pass) | 1/1" in md
+    assert "1. thread 0: `read`" in md and "environment: `leader_change`" in md
+    assert "```sh\ncargo test --test repro\n```" in md
+    assert "git apply .invariex/fix.patch" in md
+
+
+def test_sarif_has_fingerprint_code_flow_and_statuses():
+    sarif = to_sarif(_traced_job())
+    run = sarif["runs"][0]
+    r = run["results"][0]
+    assert len(r["partialFingerprints"]["invariex/v1"]) == 32
+    assert len(r["codeFlows"][0]["threadFlows"][0]["locations"]) == 3
+    assert r["properties"]["fix_verification"] == "verified"
+    assert run["invocations"][0]["executionSuccessful"] is False  # job.status is "created"
+    assert (
+        to_sarif(_traced_job())["runs"][0]["results"][0]["partialFingerprints"]
+        == r["partialFingerprints"]
+    )
+
+
+def test_finding_roundtrips_schedule():
+    from invariex.serialize import job_from_dict, job_to_dict
+
+    job = job_from_dict(job_to_dict(_traced_job()))
+    assert job.findings[0].schedule.startswith("T0:read") and len(job.findings[0].trace) == 3
