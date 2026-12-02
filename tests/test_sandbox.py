@@ -169,6 +169,7 @@ out = {
     "bpf": call(321 if x86 else 280, 0, 0, 0),
     "unshare_user": call(272 if x86 else 97, CLONE_NEWUSER),
     "mount": call(165 if x86 else 40, 0, 0, 0, 0, 0),
+    "pidfd_getfd": call(438, 0, 0, 0),
 }
 print(out)
 """
