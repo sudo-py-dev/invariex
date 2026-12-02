@@ -16,6 +16,7 @@ Run it with ``invariex mcp`` or ``python -m invariex.mcp``.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -121,6 +122,17 @@ def handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:
     return _error(msg_id, -32601, f"method not found: {method}")
 
 
+def _client_gone(e: OSError) -> bool:
+    """True when a write failed because the reading end of stdout was closed.
+
+    POSIX raises BrokenPipeError (EPIPE); Windows raises OSError EINVAL for a pipe
+    whose reader has gone. EINVAL means a disconnect only on Windows.
+    """
+    if isinstance(e, BrokenPipeError) or e.errno == errno.EPIPE:
+        return True
+    return os.name == "nt" and e.errno == errno.EINVAL
+
+
 def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None) -> None:
     """Read newline-delimited JSON-RPC from stdin, write responses to stdout."""
     if stdin is None:
@@ -147,7 +159,9 @@ def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None) -> No
             if response is not None:
                 stdout.write(json.dumps(response) + "\n")
                 stdout.flush()
-    except BrokenPipeError:
+    except OSError as e:
+        if not _client_gone(e):
+            raise
         # The client hung up (normal at shutdown). Exit quietly: point stdout at
         # devnull so the interpreter's final flush does not raise again.
         if stdout is sys.stdout:

@@ -313,3 +313,17 @@ def test_server_exits_quietly_when_the_client_hangs_up():
     err = proc.stderr.read().decode()
     assert proc.wait(timeout=30) == 0, err
     assert "Traceback" not in err, err
+
+
+def test_client_gone_detection(monkeypatch):
+    import errno
+
+    from invariex.mcp import server
+
+    assert server._client_gone(BrokenPipeError(errno.EPIPE, "pipe"))
+    einval = OSError(errno.EINVAL, "Invalid argument")
+    monkeypatch.setattr(server.os, "name", "nt")
+    assert server._client_gone(einval)  # how Windows reports a closed pipe
+    monkeypatch.setattr(server.os, "name", "posix")
+    assert not server._client_gone(einval)  # a real error elsewhere
+    assert not server._client_gone(OSError(errno.ENOSPC, "disk full"))
