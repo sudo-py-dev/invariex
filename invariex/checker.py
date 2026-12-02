@@ -20,7 +20,6 @@ bounded `decide` / SMT is the production path.
 from __future__ import annotations
 
 import copy
-import itertools
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -45,52 +44,93 @@ class CheckResult:
     bound: str
     trace: list[dict] = field(default_factory=list)  # [{thread, op, state}, ...]
     violated: str = ""
-    explored: int = 0
+    explored: int = 0  # distinct (program counters, state) points visited
+    exhausted: bool = True  # False when the state budget ran out before the space did
 
 
-def _interleavings(threads: int, steps_per_thread: int):
-    """All orderings of thread ids where each id appears `steps_per_thread` times.
-
-    Each such sequence is a schedule: at step i, the given thread advances to
-    its next op. This enumerates the full interleaving space for the bound.
-    """
-    pool = []
-    for t in range(threads):
-        pool.extend([t] * steps_per_thread)
-    # distinct_permutations without a dependency: dedupe permutations
-    seen: set[tuple[int, ...]] = set()
-    for perm in itertools.permutations(pool):
-        if perm not in seen:
-            seen.add(perm)
-            yield perm
+# Safety net for models whose state space is too large to finish. Hitting it is
+# reported as "not exhausted", never as a clean result.
+DEFAULT_MAX_STATES = 1_000_000
 
 
-def check(model: ConcurrencyModel, max_threads: int | None = None) -> CheckResult:
+def _freeze(value):
+    """A hashable, order-insensitive fingerprint of a state (dicts, lists, sets, scalars)."""
+    if isinstance(value, dict):
+        return ("d", tuple(sorted(((repr(k), _freeze(v)) for k, v in value.items()))))
+    if isinstance(value, (list, tuple)):
+        return ("l", tuple(_freeze(v) for v in value))
+    if isinstance(value, (set, frozenset)):
+        return ("s", tuple(sorted(repr(v) for v in value)))
+    try:
+        hash(value)
+    except TypeError:
+        return ("r", repr(value))
+    return ("v", value)
+
+
+def check(
+    model: ConcurrencyModel,
+    max_threads: int | None = None,
+    max_states: int = DEFAULT_MAX_STATES,
+) -> CheckResult:
     """Exhaustively check every interleaving up to the bound.
 
-    Returns the first invariant-violating schedule as a trace, or ok=True.
+    Depth-first search over (per-thread program counters, state). Ops are pure
+    functions of (state, thread), so two schedules that reach the same point
+    have identical futures and the second is skipped. That visits each distinct
+    point once instead of every ordering: the space is the product of the
+    threads' positions, not the factorial number of schedules.
+
+    Returns the first invariant-violating schedule as a trace, or ok=True. If
+    ``max_states`` distinct points are visited first, the result is ok=True
+    with ``exhausted=False`` and the bound says so; callers must not treat that
+    as a clean run.
     """
     threads = min(model.threads, max_threads) if max_threads else model.threads
     steps = len(model.ops)
     bound = f"N<={threads} threads, K<={steps} ops/thread"
 
-    explored = 0
-    for schedule in _interleavings(threads, steps):
-        state = copy.deepcopy(model.initial)
-        pc = [0] * threads  # per-thread program counter
-        trace: list[dict] = []
-        for tid in schedule:
-            op_name, op = model.ops[pc[tid]]
-            pc[tid] += 1
-            state = op(copy.deepcopy(state), tid)
-            trace.append({"thread": tid, "op": op_name, "state": copy.deepcopy(state)})
-            if not model.invariant(state):
-                return CheckResult(
-                    ok=False,
-                    bound=bound,
-                    trace=trace,
-                    violated=model.invariant_desc or "invariant violated",
-                    explored=explored + 1,
-                )
-        explored += 1
-    return CheckResult(ok=True, bound=bound, explored=explored)
+    seen: set = set()
+    trace: list[dict] = []
+    out_of_budget = False
+
+    def dfs(state, pcs: tuple[int, ...]) -> bool:
+        """Return True when a violation was found (trace holds the path)."""
+        nonlocal out_of_budget
+        key = (pcs, _freeze(state))
+        if key in seen:
+            return False
+        if len(seen) >= max_states:
+            out_of_budget = True
+            return False
+        seen.add(key)
+        for tid in range(threads):
+            if pcs[tid] >= steps:
+                continue
+            op_name, op = model.ops[pcs[tid]]
+            nxt = op(copy.deepcopy(state), tid)
+            trace.append({"thread": tid, "op": op_name, "state": copy.deepcopy(nxt)})
+            if not model.invariant(nxt):
+                return True
+            if dfs(nxt, (*pcs[:tid], pcs[tid] + 1, *pcs[tid + 1 :])):
+                return True
+            trace.pop()
+        return False
+
+    found = dfs(copy.deepcopy(model.initial), (0,) * threads)
+    if found:
+        return CheckResult(
+            ok=False,
+            bound=bound,
+            trace=list(trace),
+            violated=model.invariant_desc or "invariant violated",
+            explored=len(seen),
+        )
+    if out_of_budget:
+        return CheckResult(
+            ok=True,
+            bound=f"{bound}; NOT EXHAUSTED: stopped after {max_states} states",
+            explored=len(seen),
+            exhausted=False,
+        )
+    return CheckResult(ok=True, bound=bound, explored=len(seen))
