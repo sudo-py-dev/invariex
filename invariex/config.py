@@ -95,6 +95,7 @@ class Settings:
     model: str = DEFAULT_MODEL
     anthropic_api_key: str | None = None
     max_revisions: int = 5  # model revisions allowed per target
+    max_targets: int = 5  # files auto-selected when none are given
     max_leads: int = 5  # distinct counterexamples examined per target
     repro_runs: int = 3  # consecutive identical failures needed to accept a repro
     sandbox: SandboxPolicy = field(default_factory=SandboxPolicy)  # how untrusted code runs
@@ -113,6 +114,7 @@ class Settings:
             repro_runs=max(1, int(env.get("INVARIEX_REPRO_RUNS", "3"))),
             max_revisions=max(0, int(env.get("INVARIEX_MAX_REVISIONS", "5"))),
             max_leads=max(1, int(env.get("INVARIEX_MAX_LEADS", "5"))),
+            max_targets=max(1, int(env.get("INVARIEX_MAX_TARGETS", "5"))),
             sandbox=SandboxPolicy.from_env(env),
         )
 

@@ -19,6 +19,7 @@ from .models import Candidate, Finding, ImpactClass, Job, Phase
 from .report import write_reports
 from .sandbox import ensure_available
 from .store import Store
+from .targets import find_targets
 from .tools.repro import verify_fix, verify_repro
 
 
@@ -92,7 +93,7 @@ class Orchestrator:
             max_leads=self.settings.max_leads,
             policy=self.settings.sandbox,
         )
-        targets = job.target_modules or [job.hint or "(whole repo)"]
+        targets = job.target_modules or self._auto_targets(job)
         try:
             for target in targets:
                 if job.budget_left() <= 0:
@@ -105,6 +106,11 @@ class Orchestrator:
             raise
         self.store.save(job)
         return job
+
+    def _auto_targets(self, job: Job) -> list[str]:
+        """No explicit targets: start from the highest-risk files, not the whole repo."""
+        found = [t.path for t in find_targets(job.repo_path, limit=self.settings.max_targets)]
+        return found or [job.hint or "(whole repo)"]
 
     def _run_target(self, job: Job, agent: Agent, target: str) -> None:
         job.iteration += 1

@@ -15,6 +15,7 @@ def test_registry_has_all_tools():
         "write_test",
         "run_test",
         "write_patch",
+        "find_targets",
     }
 
 
