@@ -12,13 +12,13 @@ import json
 import subprocess
 from pathlib import Path
 
-from .agent import Agent, ReproSpec, build_agent
+from .agent import Agent, PatchSpec, ReproSpec, build_agent
 from .checker import format_schedule
 from .config import Settings
 from .models import Candidate, Finding, ImpactClass, Job, Phase
 from .report import write_reports
 from .store import Store
-from .tools.repro import verify_repro
+from .tools.repro import verify_fix, verify_repro
 
 
 def _git_sha(repo_path: str) -> str:
@@ -131,10 +131,17 @@ class Orchestrator:
             self.store.save(job)
             return
 
-        cand.phase = Phase.DONE
+        cand.phase = Phase.FIX
         cand.proven = True
         cand.repro_test_path = test_path
+        cand.fix_verification = self._verify_fix(
+            job, cand, result.patch, repro_test=test_path or ""
+        )
+        # A patch is attached to the finding only when it was actually verified.
+        verified = cand.fix_verification.get("status") == "verified"
+        patch_path = result.patch.path if result.patch and verified else None
         cand.patch_path = patch_path
+        cand.phase = Phase.DONE
         cand.impact = classify_impact(cand.description, job.hint)
         # Reachability is not established by the model check; stay conservative.
         cand.reachable_from_public_api = False
@@ -153,6 +160,7 @@ class Orchestrator:
                 repro_command=cand.repro_command,
                 repro_runs=cand.repro_runs,
                 model_validation=cand.model_validation,
+                fix_verification=cand.fix_verification,
             )
         )
         self.store.save(job)
@@ -183,6 +191,22 @@ class Orchestrator:
         cand.repro_command = repro.command
         cand.repro_runs = len(verdict.runs)
         return (True, repro.test_path or None, None)
+
+    def _verify_fix(
+        self, job: Job, cand: Candidate, patch: PatchSpec | None, repro_test: str
+    ) -> dict:
+        """Close the loop: a proposed fix counts only if the repro flips fail -> pass."""
+        if patch is None:
+            return {"status": "none", "reason": "no fix proposed"}
+        verdict = verify_fix(
+            job.repo_path,
+            patch.path,
+            cand.repro_command,
+            repro_test,
+            fixed_spec_module=patch.fixed_spec_module,
+            runs=self.settings.repro_runs,
+        )
+        return verdict.to_dict()
 
     def report(self, job: Job, out_dir: str) -> dict[str, str]:
         return write_reports(job, out_dir)
