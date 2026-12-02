@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..sandbox import SandboxPolicy
 from ..tools import ANTHROPIC_TOOL_SCHEMAS, Tool, ToolResult, registry
 from .base import Collector, InvestigationResult
 from .prompts import SYSTEM_PROMPT
@@ -39,13 +40,14 @@ class ClaudeAgent:
         max_steps: int = 40,
         max_revisions: int = 5,
         max_leads: int = 5,
+        policy: SandboxPolicy | None = None,
     ) -> None:
         self.workdir = workdir
         self.max_revisions = max_revisions
         self.max_leads = max_leads
         self.model = model
         self.max_steps = max_steps
-        self.tools: dict[str, Tool] = {name: cls(workdir) for name, cls in registry.items()}
+        self.tools: dict[str, Tool] = {name: cls(workdir, policy) for name, cls in registry.items()}
         ANTHROPIC_TOOL_SCHEMAS.refresh()
         try:
             import anthropic  # type: ignore

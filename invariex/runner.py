@@ -1,0 +1,144 @@
+"""Execute agent-written Python (models, harnesses) inside the sandbox.
+
+The built-in specs under ``invariex.specs`` ship with invariex and are imported
+in-process. Anything else, such as a model the LLM wrote into the target repo or a
+differential harness, is untrusted code: importing it would run it with the
+scanner's own permissions. These helpers run it in :func:`run_sandboxed` instead
+and exchange only JSON with the child.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from .sandbox import SandboxPolicy, SandboxUnavailable, run_sandboxed
+
+BUILTIN_PREFIX = "invariex.specs."
+
+_CHILD = r"""
+import importlib, json, random, sys
+
+def _load(name):
+    sys.path.insert(0, "/work")
+    return importlib.import_module(name)
+
+req = json.load(sys.stdin)
+mode = req["mode"]
+if mode == "check":
+    from invariex.checker import ConcurrencyModel, check, format_schedule
+    mod = _load(req["module"])
+    model = getattr(mod, "MODEL", None)
+    if not isinstance(model, ConcurrencyModel):
+        print(json.dumps({"error": "module does not define a ConcurrencyModel MODEL"}))
+        raise SystemExit(0)
+    r = check(model, max_threads=req.get("max_threads"))
+    print(json.dumps({
+        "ok": r.ok, "exhausted": r.exhausted, "bound": r.bound, "explored": r.explored,
+        "violated": getattr(r, "violated", None), "trace": r.trace,
+        "schedule": "" if r.ok else format_schedule(r.trace),
+    }, default=list))
+elif mode in ("cases", "diff"):
+    from invariex.differential import run_differential
+    mod = _load(req["module"])
+    model, generate = mod.model, mod.generate
+    boundary = list(getattr(mod, "BOUNDARY", ()))
+    if mode == "cases":
+        rng = random.Random(req["seed"])
+        cases = [*boundary, *(generate(rng) for _ in range(req["n"]))]
+        print(json.dumps({"cases": cases}, default=list))
+    else:
+        if req.get("real_outputs") is not None:
+            outs = iter(req["real_outputs"])
+            real = lambda case: next(outs)
+        else:
+            real = mod.real
+        rep = run_differential(model, real, generate, n=req["n"], seed=req["seed"],
+                               boundary=boundary, compare=getattr(mod, "compare", None))
+        print(json.dumps(rep.to_dict(), default=repr))
+"""
+
+
+class RunnerError(RuntimeError):
+    """The sandboxed child failed, timed out or printed something unusable."""
+
+
+def is_builtin(module: str) -> bool:
+    return module.startswith(BUILTIN_PREFIX)
+
+
+def _call(
+    request: dict[str, Any], workdir: str, policy: SandboxPolicy | None, copy: bool = True
+) -> dict[str, Any]:
+    res = run_sandboxed(
+        ["python3", "-c", _CHILD],
+        workdir,
+        policy,
+        stdin=json.dumps(request),
+        copy=copy,
+        env={"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": _package_root()},
+    )
+    if res.timed_out:
+        raise RunnerError("timed out")
+    if res.returncode != 0:
+        raise RunnerError(f"child exited {res.returncode}: {res.stderr.strip()[-400:]}")
+    try:
+        return json.loads(res.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError) as e:
+        raise RunnerError(f"child printed no JSON: {res.stdout[-200:]!r}") from e
+
+
+def _package_root() -> str:
+    from pathlib import Path
+
+    return str(Path(__file__).resolve().parent.parent)
+
+
+def check_module(
+    module: str,
+    workdir: str,
+    max_threads: int | None = None,
+    policy: SandboxPolicy | None = None,
+    *,
+    copy: bool = True,
+) -> dict[str, Any]:
+    """Model-check ``module`` (a spec the agent wrote) in a sandbox; returns a dict."""
+    out = _call(
+        {"mode": "check", "module": module, "max_threads": max_threads}, workdir, policy, copy
+    )
+    if "error" in out:
+        raise RunnerError(out["error"])
+    return out
+
+
+def sandbox_cases(
+    module: str, workdir: str, n: int, seed: int, policy: SandboxPolicy | None
+) -> list[Any]:
+    return _call({"mode": "cases", "module": module, "n": n, "seed": seed}, workdir, policy)[
+        "cases"
+    ]
+
+
+def sandbox_diff(
+    module: str,
+    workdir: str,
+    n: int,
+    seed: int,
+    policy: SandboxPolicy | None,
+    real_outputs: list[Any] | None = None,
+) -> dict[str, Any]:
+    return _call(
+        {"mode": "diff", "module": module, "n": n, "seed": seed, "real_outputs": real_outputs},
+        workdir,
+        policy,
+    )
+
+
+__all__ = [
+    "RunnerError",
+    "SandboxUnavailable",
+    "check_module",
+    "is_builtin",
+    "sandbox_cases",
+    "sandbox_diff",
+]
