@@ -15,6 +15,7 @@ def test_registry_has_all_tools():
         "run_linearizability",
         "run_http_race",
         "run_with_faults",
+        "mine_invariants",
         "run_stress",
         "run_simulation",
         "run_crash_points",

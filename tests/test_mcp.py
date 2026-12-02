@@ -290,6 +290,10 @@ def test_session_refuses_to_run_client_code_without_a_sandbox(tmp_path, monkeypa
             "invariex_run_with_faults",
             {"command": "python evil.py", "faults": [{"syscall": "fsync", "errno": "EIO"}]},
         ),
+        (
+            "invariex_mine_invariants",
+            {"command": "python evil.py"},
+        ),
         ("invariex_run_simulation", {"module": "evil"}),
         (
             "invariex_run_crash_points",

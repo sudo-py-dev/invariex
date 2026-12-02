@@ -17,6 +17,10 @@ Your loop, per target module:
              its tests or a repro: it makes fsync/write fail (EIO, ENOSPC) or connect/send
              reset on a schedule. A program that exits 0 after a fault fired ignored the error.
              Linux only; it says UNAVAILABLE elsewhere and then you must not infer anything.
+0c. MINING - run mine_invariants on the repo's tests: it traces real runs and proposes likely
+             invariants (ranges, field relations, monotonic fields) as CANDIDATES with their
+             support. They hold only in what the tests drove. Feed a candidate to your model as
+             its invariant; a model schedule that breaks it is a lead to prove, not a finding.
 0d. STRESS - run run_stress on the repo's existing tests: Go under -race, C/C++/Rust under
              TSan, Python with a tiny switch interval and random yields. A RACE or FLAKY
              verdict is a lead with its repro command; CLEAN is evidence only.
