@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 150" width="560" height="150" role="img" aria-label="Invariex">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6d5efc"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7c6cff"/>
+      <stop offset="1" stop-color="#22c3e6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- icon tile -->
+  <g transform="translate(20,27)">
+    <rect x="0" y="0" width="96" height="96" rx="22" fill="url(#tile)"/>
+    <g stroke="#ffffff" stroke-opacity="0.32" stroke-width="4.5" stroke-linecap="round" fill="none">
+      <path d="M24 24 C 47 41, 50 56, 72 72"/>
+      <path d="M72 24 C 50 41, 47 56, 24 72"/>
+    </g>
+    <path d="M30 50 L43 63 L68 33" fill="none" stroke="#ffffff" stroke-width="9"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- wordmark -->
+  <text x="140" y="78" font-family="'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"
+        font-size="58" font-weight="700" fill="url(#word)" letter-spacing="-1">Invariex</text>
+  <text x="142" y="108" font-family="'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"
+        font-size="19" font-weight="500" fill="#8a93a6" letter-spacing="2.5">NEUROSYMBOLIC BUG HUNTER</text>
+</svg>

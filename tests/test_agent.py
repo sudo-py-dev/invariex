@@ -1,0 +1,30 @@
+from invariex.agent import Agent, DryRunAgent, InvestigationResult, build_agent
+
+
+def test_dryrun_finds_counterexample(tmp_path):
+    agent = DryRunAgent(str(tmp_path), spec_module="invariex.specs.toctou")
+    res = agent.investigate("toctou", "check then act")
+    assert isinstance(res, InvestigationResult)
+    assert res.counterexample is not None
+    assert res.counterexample["ok"] is False
+
+
+def test_dryrun_without_spec_finds_nothing(tmp_path):
+    res = DryRunAgent(str(tmp_path)).investigate("x", "")
+    assert res.counterexample is None
+    assert res.transcript  # it recorded the no-op
+
+
+def test_build_agent_falls_back_without_key(tmp_path):
+    agent = build_agent(str(tmp_path), "claude-x", spec_module="invariex.specs.lost_update")
+    assert isinstance(agent, DryRunAgent)
+    assert isinstance(agent, Agent)  # satisfies the protocol
+
+
+def test_build_agent_with_key_but_no_sdk_falls_back(tmp_path, monkeypatch):
+    # The anthropic SDK is not installed in the dev env, so even with a key
+    # build_agent must degrade to the dry-run agent rather than raising.
+    agent = build_agent(
+        str(tmp_path), "claude-x", spec_module="invariex.specs.lost_update", api_key="sk-test"
+    )
+    assert isinstance(agent, DryRunAgent)

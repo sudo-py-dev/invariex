@@ -1,0 +1,59 @@
+import pytest
+
+from invariex.cli import main
+
+
+def test_check_returns_1_on_counterexample(capsys):
+    rc = main(["check", "toctou"])
+    assert rc == 1
+    assert "COUNTEREXAMPLE" in capsys.readouterr().out
+
+
+def test_check_bad_spec_returns_2(capsys):
+    assert main(["check", "invariex.specs.nope"]) == 2
+
+
+def test_specs_lists_builtins(capsys):
+    assert main(["specs"]) == 0
+    out = capsys.readouterr().out
+    assert "toctou" in out and "lost_update" in out
+
+
+def test_scan_dry_run_finds_bug(tmp_path, capsys):
+    db = tmp_path / "state.db"
+    rc = main(
+        [
+            "--db",
+            str(db),
+            "scan",
+            str(tmp_path),
+            "--hint",
+            "double charge",
+            "--spec",
+            "invariex.specs.lease_double_charge",
+            "--out",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert rc == 1  # findings present -> non-zero exit
+    out = capsys.readouterr().out
+    assert "proven findings: 1" in out
+    assert (tmp_path / "out" / "invariex.sarif").exists()
+
+
+def test_jobs_lists_after_scan(tmp_path, capsys):
+    db = tmp_path / "state.db"
+    main(["--db", str(db), "scan", str(tmp_path), "--spec", "invariex.specs.lost_update"])
+    capsys.readouterr()
+    assert main(["--db", str(db), "jobs"]) == 0
+    assert capsys.readouterr().out.strip()
+
+
+def test_report_unknown_job(tmp_path, capsys):
+    db = tmp_path / "state.db"
+    assert main(["--db", str(db), "report", "job_missing"]) == 2
+
+
+def test_no_subcommand_errors():
+    with pytest.raises(SystemExit):
+        main([])
