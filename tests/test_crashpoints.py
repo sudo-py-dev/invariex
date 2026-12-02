@@ -7,6 +7,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import pytest
+
 from invariex.crashpoints import (
     Op,
     apply_ops,
@@ -16,6 +18,9 @@ from invariex.crashpoints import (
     synced,
 )
 
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="directory fsync and the crash model are POSIX"
+)
 FIX = Path(__file__).parent / "fixtures" / "crash"
 
 
@@ -31,6 +36,7 @@ def _cfg(script):
     return {"workload": f"{script}", "recovery": f"{py} recover.py", "timeout": 30}
 
 
+@posix_only
 def test_rename_without_fsync_is_caught(tmp_path):
     rep = check_crashes(_cfg("rename_nosync.py"), _repo(tmp_path, "rename_nosync.py"))
     assert rep["verdict"] == "violation", rep
@@ -39,12 +45,14 @@ def test_rename_without_fsync_is_caught(tmp_path):
     assert "crash states tried" in rep["bound"]
 
 
+@posix_only
 def test_fsynced_rename_is_not_flagged(tmp_path):
     rep = check_crashes(_cfg("rename_synced.py"), _repo(tmp_path, "rename_synced.py"))
     assert rep["verdict"] == "ok", rep
     assert "every enumerated crash state" in rep["detail"]
 
 
+@posix_only
 def test_recovery_broken_without_any_crash_is_inconclusive(tmp_path):
     root = _repo(tmp_path, "rename_synced.py")
     cfg = _cfg("rename_synced.py")
@@ -52,6 +60,7 @@ def test_recovery_broken_without_any_crash_is_inconclusive(tmp_path):
     assert check_crashes(cfg, root)["verdict"] == "inconclusive"
 
 
+@posix_only
 def test_no_recorded_ops_is_inconclusive_and_cap_is_reported(tmp_path):
     (tmp_path / "noop.py").write_text("x = 1\n")
     (tmp_path / "recover.py").write_text("")
