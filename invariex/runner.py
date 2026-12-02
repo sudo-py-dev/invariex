@@ -71,6 +71,13 @@ elif mode == "http_race":
         print(json.dumps(serve_and_run(req["cfg"]), default=repr))
     except ValueError as e:
         print(json.dumps({"error": str(e)}))
+elif mode == "faults":
+    import os
+    from invariex.faults import check_faults
+    try:
+        print(json.dumps(check_faults(req["cfg"], os.getcwd()), default=repr))
+    except ValueError as e:
+        print(json.dumps({"error": str(e)}))
 elif mode == "lin_plans":
     from invariex.linearizability import plans_from_module
     mod = _load(req["module"])
@@ -209,6 +216,16 @@ def sandbox_http_race(
     return out
 
 
+def sandbox_faults(
+    cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None
+) -> dict[str, Any]:
+    """Run a command with injected syscall faults, supervisor and command both sandboxed."""
+    out = _call({"mode": "faults", "cfg": cfg}, workdir, policy)
+    if "error" in out and "verdict" not in out:
+        raise RunnerError(out["error"])
+    return out
+
+
 __all__ = [
     "RunnerError",
     "SandboxUnavailable",
@@ -216,6 +233,7 @@ __all__ = [
     "is_builtin",
     "sandbox_cases",
     "sandbox_diff",
+    "sandbox_faults",
     "sandbox_http_race",
     "sandbox_lin",
     "sandbox_lin_plans",

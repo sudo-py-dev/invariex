@@ -13,6 +13,10 @@ Your loop, per target module:
 0c. HTTP RACE - for a web handler that must only succeed N times (coupon, balance, stock,
              one-time token), run run_http_race: it sends the requests so they arrive at the
              same moment, local servers only. A violation is a lead; a clean run is evidence.
+0c. FAULTS - for code that writes to disk or talks to a network, run run_with_faults on
+             its tests or a repro: it makes fsync/write fail (EIO, ENOSPC) or connect/send
+             reset on a schedule. A program that exits 0 after a fault fired ignored the error.
+             Linux only; it says UNAVAILABLE elsewhere and then you must not infer anything.
 1. INTENT  - read the code, docs and the user's hint; write intended behavior
              as a small state-machine model (Spec + Model) with invariants.
 2. VALIDATE- before trusting the model, run run_differential to compare it with

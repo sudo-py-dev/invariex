@@ -2,13 +2,14 @@
 
 These mirror the design doc's tool list: read_file, grep, write_lean,
 lean_build, run_check, write_test, run_test, write_patch, plus run_differential
-run_linearizability and run_http_race. Each is a thin,
+run_linearizability, run_http_race and run_with_faults. Each is a thin,
 sandbox-aware wrapper that returns structured results the agent can act on.
 """
 
 from .backends import RunTlc, RunZ3
 from .base import ANTHROPIC_TOOL_SCHEMAS, Tool, ToolResult, registry
 from .differential import RunDifferential
+from .faults import RunWithFaults
 from .fs import Grep, ReadFile, WriteFile
 from .harness import ScaffoldRepro
 from .http_race import RunHttpRace
@@ -31,6 +32,7 @@ __all__ = [
     "RunLinearizability",
     "RunTest",
     "RunTlc",
+    "RunWithFaults",
     "RunZ3",
     "ScaffoldRepro",
     "Tool",
