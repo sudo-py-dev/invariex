@@ -107,3 +107,17 @@ def test_tool_registered_and_refuses_without_a_sandbox(tmp_path):
     tool = registry["run_crash_points"](str(tmp_path), SandboxPolicy(backend="none"))
     res = tool.run(workload="w.py", recovery="true")
     assert not res.ok and "refusing" in res.content
+
+
+@posix_only
+def test_violation_carries_what_is_needed_to_replay_the_exact_state(tmp_path):
+    from invariex.crashpoints import op_log
+
+    rep = check_crashes(_cfg("rename_nosync.py"), _repo(tmp_path, "rename_nosync.py"))
+    ops = parse_log(rep["op_log"])
+    assert op_log(ops) == rep["op_log"]  # round trip
+    state = tmp_path / "state"
+    shutil.copytree(tmp_path, state, ignore=shutil.ignore_patterns("state"))
+    keep = [i for i in range(rep["prefix"]) if i not in rep["dropped"]]
+    assert apply_ops(str(state), ops, keep)
+    assert (state / "data.txt").read_text() == ""  # entry persisted, data did not

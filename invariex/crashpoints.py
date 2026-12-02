@@ -264,6 +264,24 @@ class Op:
         return f"{self.op} {self.path}"
 
 
+def op_log(ops: list[Op]) -> str:
+    """The ops as JSON lines, the format ``parse_log`` reads (so a lead can be replayed)."""
+    out = []
+    for o in ops:
+        d: dict[str, Any] = {"op": o.op, "path": o.path}
+        if o.dst is not None:
+            d["dst"] = o.dst
+        if o.op == "write":
+            d["offset"] = o.offset
+            d["data"] = base64.b64encode(o.data).decode()
+        if o.op == "truncate":
+            d["size"] = o.size
+        if o.op == "create":
+            d["truncate"] = o.truncate
+        out.append(json.dumps(d))
+    return "\n".join(out)
+
+
 def parse_log(text: str) -> list[Op]:
     ops: list[Op] = []
     for line in text.splitlines():
@@ -489,6 +507,9 @@ def check_crashes(cfg: dict[str, Any], cwd: str) -> dict[str, Any]:
                     "verdict": "violation",
                     "bound": _bound(len(ops), tried, skipped, capped),
                     "state": st.label(ops),
+                    "prefix": st.prefix,
+                    "dropped": list(st.dropped),
+                    "op_log": op_log(ops),
                     "recovery_returncode": rc,
                     "recovery_output": out,
                     "files": files,
