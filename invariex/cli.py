@@ -3,6 +3,7 @@
 Subcommands:
   scan     run a scan over a repo (or a built-in spec via --spec)
   check    run the bounded checker on one spec (name or module path)
+  linearize check a harness module (or --real command) for linearizability
   specs    list the built-in concurrency specs
   languages list supported languages, or detect a repo's
   jobs     list stored jobs
@@ -119,6 +120,39 @@ def _cmd_sanity(args: argparse.Namespace) -> int:
     return 1 if rep.issues else 0
 
 
+def _cmd_linearize(args: argparse.Namespace) -> int:
+    """Exit codes: 0 linearizable (evidence), 1 not linearizable, 2 cannot run, 3 inconclusive."""
+    import json
+    import os
+
+    from .tools import registry
+
+    module, workdir = args.module, args.workdir
+    if module.endswith(".py"):
+        path = os.path.abspath(module)
+        if not os.path.isfile(path):
+            print(f"no such harness file: {module}", file=sys.stderr)
+            return 2
+        workdir = os.path.dirname(path)
+        module = os.path.splitext(os.path.basename(path))[0]
+    tool = registry["run_linearizability"](os.path.abspath(workdir), _settings(args).sandbox)
+    res = tool.run(
+        module=module, real_command=args.real, rounds=args.rounds, seed=args.seed, workdir=workdir
+    )
+    if args.json:
+        print(json.dumps({"ok": res.ok, "message": res.content, "data": res.data}, default=repr))
+    else:
+        print(res.content)
+    if not res.ok:
+        return 2
+    status = (res.data or {}).get("status")
+    if status == "violation":
+        return 1
+    if status == "linearizable":
+        return 0
+    return 3 if status == "inconclusive" else 2
+
+
 def _cmd_specs(_: argparse.Namespace) -> int:
     from .specs import BUILTIN_SPECS, list_specs
 
@@ -223,6 +257,22 @@ def build_parser() -> argparse.ArgumentParser:
     sn = sub.add_parser("sanity", help="vacuity and mutation checks on a model")
     sn.add_argument("spec", help="built-in spec name or module path")
     sn.set_defaults(func=_cmd_sanity)
+
+    ln = sub.add_parser("linearize", help="check a harness for linearizability (no invariant)")
+    ln.add_argument("module", help="harness module name, or path to its .py file")
+    ln.add_argument(
+        "--real", metavar="CMD", help="command for non-Python code (plans in, histories out)"
+    )
+    ln.add_argument("--rounds", type=int, default=200, help="histories to record (default 200)")
+    ln.add_argument("--seed", type=int, default=0, help="RNG seed, for replay (default 0)")
+    ln.add_argument("--workdir", default=".", help="directory holding the harness (default .)")
+    ln.add_argument("--json", action="store_true")
+    ln.add_argument(
+        "--allow-unsandboxed",
+        action="store_true",
+        help="run the harness with no isolation if no sandbox backend exists (unsafe)",
+    )
+    ln.set_defaults(func=_cmd_linearize)
 
     sp = sub.add_parser("specs", help="list built-in concurrency specs")
     sp.set_defaults(func=_cmd_specs)
