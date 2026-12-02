@@ -32,6 +32,9 @@ Your loop, per target module:
 0f. ASYNC - find_targets flags a check of shared state, an await, then a write to it
              (asyncio, JS, Rust async) as async-check-act. Model it with
              invariex/specs/async_toctou.py: each await is a point where another task runs.
+0g. CRASH - for code that writes files (save, rename, log, snapshot), run run_crash_points
+             with the writing script and a recovery command. A VIOLATION names the crash
+             state; OK is evidence for the stated bounds only (Python calls, no torn writes).
 1. INTENT  - read the code, docs and the user's hint; write intended behavior
              as a small state-machine model (Spec + Model) with invariants.
 2. VALIDATE- before trusting the model, run run_differential to compare it with

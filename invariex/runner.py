@@ -78,6 +78,13 @@ elif mode == "faults":
         print(json.dumps(check_faults(req["cfg"], os.getcwd()), default=repr))
     except ValueError as e:
         print(json.dumps({"error": str(e)}))
+elif mode == "crash":
+    import os
+    from invariex.crashpoints import check_crashes
+    try:
+        print(json.dumps(check_crashes(req["cfg"], os.getcwd()), default=repr))
+    except ValueError as e:
+        print(json.dumps({"error": str(e)}))
 elif mode == "lin_plans":
     from invariex.linearizability import plans_from_module
     mod = _load(req["module"])
@@ -236,6 +243,16 @@ def sandbox_http_race(
     return out
 
 
+def sandbox_crash(
+    cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None
+) -> dict[str, Any]:
+    """Record a workload and replay its crash states, workload and recovery both sandboxed."""
+    out = _call({"mode": "crash", "cfg": cfg}, workdir, policy)
+    if "error" in out and "verdict" not in out:
+        raise RunnerError(out["error"])
+    return out
+
+
 def sandbox_faults(
     cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None
 ) -> dict[str, Any]:
@@ -252,6 +269,7 @@ __all__ = [
     "check_module",
     "is_builtin",
     "sandbox_cases",
+    "sandbox_crash",
     "sandbox_diff",
     "sandbox_faults",
     "sandbox_http_race",
