@@ -86,6 +86,7 @@ class Candidate:
     repro_command: str = ""  # command that was verified to fail on the unmodified code
     repro_runs: int = 0  # how many consecutive runs failed identically
     lead_trace_path: str | None = None  # model-only counterexample (a lead, not a finding)
+    lead_replay_path: str | None = None  # seed, plan and schedule to rerun the lead
     proof_note: str = ""  # why the lead was not promoted to a finding
     model_validation: dict[str, Any] = field(default_factory=dict)  # differential-test result
     fix_verification: dict[str, Any] = field(default_factory=dict)  # verify_fix result

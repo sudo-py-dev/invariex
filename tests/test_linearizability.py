@@ -359,3 +359,66 @@ def test_external_histories_are_not_shrunk(tmp_path):
         module="lin_reg", real_command=f"{sys.executable} real.py", rounds=3
     )
     assert res.data["status"] == "violation" and "minimal_plan" not in res.data
+
+
+class _Reg:
+    def __init__(self):
+        self.v = 0
+        self._lock = threading.Lock()
+
+    def write(self, x):
+        with self._lock:
+            self.v = x
+
+    def read(self):
+        with self._lock:
+            return self.v
+
+
+def test_coverage_tracks_ordered_pairs_and_reports_gaps():
+    from invariex.linearizability import Coverage
+
+    cov = Coverage(["write", "read"])
+    h = [
+        {"thread": 0, "op": "write", "call": 1, "ret": 2},
+        {"thread": 1, "op": "read", "call": 3, "ret": 4},
+    ]
+    assert cov.add(h) == 1 and ("write", "read") in cov.seen
+    assert cov.add(h) == 0  # nothing new the second time
+    rep = cov.report()
+    assert rep["covered"] == 1 and rep["total"] == 4
+    assert "read before write" in rep["uncovered"]
+    # Overlapping calls cover nothing: neither order was observed.
+    over = [
+        {"thread": 0, "op": "write", "call": 1, "ret": 5},
+        {"thread": 1, "op": "read", "call": 2, "ret": 6},
+    ]
+    assert Coverage(["write", "read"]).add(over) == 0
+
+
+def test_bias_holds_back_the_second_call_of_an_uncovered_pair():
+    import random
+
+    from invariex.linearizability import Coverage
+
+    cov = Coverage(["write", "read"])
+    cov.seen = {("write", "write"), ("read", "read"), ("write", "read")}
+    for seed in range(5):
+        assert set(cov.bias(random.Random(seed))) == {"write"}  # (read, write) is missing
+    cov.seen = cov.universe()
+    assert cov.bias(random.Random(0)) == {}
+
+
+def test_guided_recording_covers_both_orders_and_the_report_says_so():
+    def plans(rng):
+        return [[["write", [1]], ["read", []]], [["write", [2]], ["read", []]]]
+
+    def apply(obj, op, args):
+        return getattr(obj, op)(*args)
+
+    rep = hunt(ReplaySpec(_Reg, apply), plans, record_all(_Reg, apply, seed=3), rounds=60, seed=3)
+    assert rep.status == "linearizable"
+    assert rep.coverage["total"] == 4
+    missing = rep.coverage["uncovered"]
+    assert "write before read" not in missing and "read before write" not in missing
+    assert rep.to_dict()["coverage"] == rep.coverage
