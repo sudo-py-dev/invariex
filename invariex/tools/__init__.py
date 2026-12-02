@@ -5,6 +5,7 @@ lean_build, run_check, write_test, run_test, write_patch, plus run_differential.
 sandbox-aware wrapper that returns structured results the agent can act on.
 """
 
+from .backends import RunTlc, RunZ3
 from .base import ANTHROPIC_TOOL_SCHEMAS, Tool, ToolResult, registry
 from .differential import RunDifferential
 from .fs import Grep, ReadFile, WriteFile
@@ -24,6 +25,8 @@ __all__ = [
     "RunCheck",
     "RunDifferential",
     "RunTest",
+    "RunTlc",
+    "RunZ3",
     "ScaffoldRepro",
     "Tool",
     "ToolResult",
