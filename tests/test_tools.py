@@ -17,6 +17,8 @@ def test_registry_has_all_tools():
         "run_with_faults",
         "mine_invariants",
         "run_stress",
+        "run_simulation",
+        "run_crash_points",
         "run_isolation",
         "write_test",
         "run_test",
