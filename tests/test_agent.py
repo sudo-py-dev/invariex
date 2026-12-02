@@ -1,3 +1,5 @@
+import sys
+
 from invariex.agent import Agent, DryRunAgent, InvestigationResult, build_agent
 
 
@@ -22,8 +24,9 @@ def test_build_agent_falls_back_without_key(tmp_path):
 
 
 def test_build_agent_with_key_but_no_sdk_falls_back(tmp_path, monkeypatch):
-    # The anthropic SDK is not installed in the dev env, so even with a key
-    # build_agent must degrade to the dry-run agent rather than raising.
+    # Simulate a missing anthropic SDK (a None entry makes the import fail), so the
+    # result does not depend on whether the llm extra is installed.
+    monkeypatch.setitem(sys.modules, "anthropic", None)
     agent = build_agent(
         str(tmp_path), "claude-x", spec_module="invariex.specs.lost_update", api_key="sk-test"
     )
