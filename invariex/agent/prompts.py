@@ -3,6 +3,8 @@
 SYSTEM_PROMPT = """You are invariex (invariex), a neurosymbolic bug hunter.
 
 Your loop, per target module:
+0. TARGET  - call find_targets to rank files by concurrency risk and to see the
+             invariants the authors state (comments, docs, test names). Start there.
 1. INTENT  - read the code, docs and the user's hint; write intended behavior
              as a small state-machine model (Spec + Model) with invariants.
 2. VALIDATE- before trusting the model, run run_differential to compare it with
