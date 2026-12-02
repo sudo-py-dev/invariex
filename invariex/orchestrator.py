@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from .agent import Agent, ReproSpec, build_agent
+from .checker import format_schedule
 from .config import Settings
 from .models import Candidate, Finding, ImpactClass, Job, Phase
 from .report import write_reports
@@ -119,9 +120,7 @@ class Orchestrator:
         cand.description = ce.get("violated", "model counterexample")
         trace = ce.get("trace", [])
         if trace:
-            cand.description += " | trace: " + " -> ".join(
-                f"T{s['thread']}:{s['op']}" for s in trace
-            )
+            cand.description += " | trace: " + format_schedule(trace)
         job.candidates.append(cand)
         self.store.save(job)
 
