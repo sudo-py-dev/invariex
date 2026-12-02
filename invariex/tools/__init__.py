@@ -10,10 +10,12 @@ from .differential import RunDifferential
 from .fs import Grep, ReadFile, WriteFile
 from .lean import LeanBuild, RunCheck, WriteLean
 from .repro import RunTest, WritePatch, WriteTest
+from .sanity import CheckModelSanity
 from .targets import FindTargets
 
 __all__ = [
     "ANTHROPIC_TOOL_SCHEMAS",
+    "CheckModelSanity",
     "FindTargets",
     "Grep",
     "LeanBuild",
