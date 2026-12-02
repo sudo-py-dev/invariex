@@ -86,7 +86,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
         print(f"OK: no violation in {res.explored} states ({res.bound})")
         return 0
     steps = format_schedule(res.trace)
-    print(f"COUNTEREXAMPLE ({res.violated}) within {res.bound}")
+    label = "DEADLOCK" if res.verdict == "deadlock" else "COUNTEREXAMPLE"
+    print(f"{label} ({res.violated}) within {res.bound}")
     print(f"  schedule: {steps}")
     return 1
 

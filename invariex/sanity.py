@@ -20,7 +20,7 @@ import copy
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .checker import ConcurrencyModel, check
+from .checker import ConcurrencyModel, _entry, check
 
 MAX_MUTANTS = 40
 _MUTANT_STATES = 200_000
@@ -54,7 +54,7 @@ class SanityReport:
 def _verdict(model: ConcurrencyModel) -> str:
     res = check(model, max_states=_MUTANT_STATES)
     if not res.ok:
-        return "counterexample"
+        return "counterexample"  # an invariant violation or a deadlock
     return "ok" if res.exhausted else "inconclusive"
 
 
@@ -66,7 +66,7 @@ def _observed(model: ConcurrencyModel):
     fired: set[str] = set()
     seen_true = [0]
 
-    def probe(name, op):
+    def probe(name, op, guard=None):
         def wrapped(state, tid):
             before = copy.deepcopy(state)
             out = op(state, tid)
@@ -81,10 +81,10 @@ def _observed(model: ConcurrencyModel):
             changed[name] = changed.get(name, False) or new != before
             return out
 
-        return wrapped
+        return (name, wrapped) if guard is None else (name, wrapped, guard)
 
     def wrap_prog(prog):
-        return [(n, probe(n, op)) for n, op in prog]
+        return [probe(*_entry(e)) for e in prog]
 
     def fault_probe(f):
         def apply(state):
@@ -118,7 +118,7 @@ def sanity_check(model: ConcurrencyModel) -> SanityReport:
         )
     rep.baseline = _verdict(model)
     changed, ran, fired, jumped = _observed(model)
-    names = {n for n, _ in model.ops} | {n for p in (model.programs or []) for n, _ in p}
+    names = {e[0] for e in model.ops} | {e[0] for p in (model.programs or []) for e in p}
     for n in sorted(names):
         if rep.baseline == "counterexample":
             break  # the search stops at the first violation, so unseen ops prove nothing
@@ -148,12 +148,14 @@ def _mutate(model: ConcurrencyModel, rep: SanityReport, jumped: bool) -> None:
     progs = list(model.programs) if model.programs is not None else None
     mutants: list[tuple[str, ConcurrencyModel]] = []
     if progs is None:
-        for i, (name, _) in enumerate(model.ops):
+        for i, entry in enumerate(model.ops):
+            name = entry[0]
             ops = [o for j, o in enumerate(model.ops) if j != i]
             mutants.append((f"drop {name}", replace(model, ops=ops)))
     else:
         for t, prog in enumerate(progs):
-            for i, (name, _) in enumerate(prog):
+            for i, entry in enumerate(prog):
+                name = entry[0]
                 new = [o for j, o in enumerate(prog) if j != i]
                 mutants.append(
                     (

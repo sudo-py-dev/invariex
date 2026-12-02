@@ -73,6 +73,9 @@ def _label(s: dict[str, Any]) -> str:
 def _schedule_comment(steps: list[dict[str, Any]], prefix: str) -> str:
     lines = [f"{prefix} Counterexample schedule from the model (one step per line):"]
     for i, s in enumerate(steps):
+        if s["kind"] == "deadlock":
+            lines.append(f"{prefix}   {i}. DEADLOCK: no thread can move")
+            continue
         who = f"thread {s['thread']}" if s["kind"] == "op" else f"environment ({s['kind']})"
         lines.append(f"{prefix}   {i}. {who}: {s['op']}")
     return "\n".join(lines)

@@ -22,6 +22,9 @@ Beyond identical threads running one straight-line program, a model can add:
                the crashed thread then runs the recovery program, and `on_crash`
                applies what the crash does to shared state (locks stay held,
                volatile state is lost)
+    guards:    an op may carry a third element, ``guard(state, tid) -> bool``; the thread
+               waits (cannot take that step) while the guard is false. A reachable state
+               where unfinished threads exist and none can move is a DEADLOCK verdict.
     retries:   an op may return `(state, goto)` to jump to op index `goto`, which
                expresses retry loops and early exits; loops end because a repeated
                (positions, state) point is explored once
@@ -40,6 +43,14 @@ from typing import Any
 State = dict
 Op = Callable[[State, int], Any]  # (state, thread_id) -> new state | (new state, goto)
 Invariant = Callable[[State], bool]
+Guard = Callable[[State, int], bool]  # (state, thread_id) -> may this thread take its step now
+
+
+def _entry(entry: Sequence[Any]) -> tuple[str, Op, Guard | None]:
+    """A program step is ``(name, op)`` or ``(name, op, guard)``."""
+    if len(entry) == 3:
+        return entry[0], entry[1], entry[2]
+    return entry[0], entry[1], None
 
 
 @dataclass
@@ -56,17 +67,17 @@ class Fault:
 class ConcurrencyModel:
     name: str
     initial: State
-    ops: Sequence[tuple[str, Op]]  # default program every thread runs
+    ops: Sequence[tuple]  # default program every thread runs: (name, op) or (name, op, guard)
     invariant: Invariant
     threads: int = 2
     invariant_desc: str = ""
-    programs: Sequence[Sequence[tuple[str, Op]]] | None = None  # per-thread override
+    programs: Sequence[Sequence[tuple]] | None = None  # per-thread override
     faults: Sequence[Fault] = ()
     max_crashes: int = 0
-    recovery: Sequence[tuple[str, Op]] | None = None
+    recovery: Sequence[tuple] | None = None
     on_crash: Callable[[State, int], State] | None = None
 
-    def program(self, tid: int) -> Sequence[tuple[str, Op]]:
+    def program(self, tid: int) -> Sequence[tuple]:
         if self.programs is not None and tid < len(self.programs):
             return self.programs[tid]
         return self.ops
@@ -78,6 +89,7 @@ class CheckResult:
     bound: str
     trace: list[dict] = field(default_factory=list)  # [{thread, op, kind, state}, ...]
     violated: str = ""
+    verdict: str = ""  # ok | violation | deadlock | inconclusive
     explored: int = 0  # distinct (positions, faults, state) points visited
     exhausted: bool = True  # False when the state budget ran out before the space did
 
@@ -91,6 +103,9 @@ def format_schedule(trace: Sequence[dict]) -> str:
             parts.append(f"T{step['thread']}:{step['op']}")
         elif kind == "crash":
             parts.append(f"!crash(T{step['thread']})")
+        elif kind == "deadlock":
+            who = ", ".join(f"T{b['thread']} waits at {b['op']}" for b in step.get("blocked", []))
+            parts.append(f"!DEADLOCK({who})")
         else:
             parts.append(f"!{step['op']}")
     return " -> ".join(parts)
@@ -166,7 +181,9 @@ def check(
             prog = program_of(tid, modes[tid]) or ()
             if pcs[tid] >= len(prog):
                 continue
-            op_name, op = prog[pcs[tid]]
+            op_name, op, guard = _entry(prog[pcs[tid]])
+            if guard is not None and not guard(state, tid):
+                continue  # waiting: this thread cannot move until the guard holds
             nxt_state, goto = _unpack(op(copy.deepcopy(state), tid), pcs[tid])
             new_pcs = (*pcs[:tid], goto, *pcs[tid + 1 :])
             ev = {"thread": tid, "op": op_name, "kind": "op"}
@@ -195,6 +212,48 @@ def check(
                 ev = {"thread": tid, "op": "crash", "kind": "crash"}
                 yield ev, nxt_state, (nxt_state, new_pcs, new_modes, used, crashes + 1)
 
+    def stuck(node) -> list[dict]:
+        """Unfinished threads when nobody can move (a deadlock), else an empty list."""
+        state, pcs, modes, used, _ = node
+        waiting = []
+        for tid in range(threads):
+            if modes[tid] == _HALTED:
+                continue
+            prog = program_of(tid, modes[tid]) or ()
+            if pcs[tid] >= len(prog):
+                continue
+            op_name, _, guard = _entry(prog[pcs[tid]])
+            if guard is None or guard(state, tid):
+                return []  # someone can still move
+            waiting.append({"thread": tid, "op": op_name})
+        if not waiting:
+            return []
+        for fi, fault in enumerate(model.faults):
+            if used[fi] < fault.limit and not (fault.guard and not fault.guard(state)):
+                return []  # an environment event may still unblock them
+        return waiting
+
+    def deadlock_result(node, state) -> CheckResult | None:
+        waiting = stuck(node)
+        if not waiting:
+            return None
+        who = ", ".join(f"T{b['thread']} blocked at {b['op']}" for b in waiting)
+        ev = {
+            "thread": -1,
+            "op": "deadlock",
+            "kind": "deadlock",
+            "blocked": waiting,
+            "state": copy.deepcopy(state),
+        }
+        return CheckResult(
+            ok=False,
+            bound=bound,
+            trace=[*trace, ev],
+            violated=f"deadlock: no thread can move ({who})",
+            verdict="deadlock",
+            explored=len(seen),
+        )
+
     def key_of(node):
         state, pcs, modes, used, crashes = node
         return (pcs, modes, used, crashes, _freeze(state))
@@ -208,6 +267,8 @@ def check(
     )
     seen: set = {key_of(root)}
     trace: list[dict] = []
+    if (dl := deadlock_result(root, root[0])) is not None:
+        return dl
     stack = [moves(root)]
     out_of_budget = False
     while stack:
@@ -226,6 +287,7 @@ def check(
                 bound=bound,
                 trace=list(trace),
                 violated=model.invariant_desc or "invariant violated",
+                verdict="violation",
                 explored=len(seen),
             )
         key = key_of(node)
@@ -237,12 +299,15 @@ def check(
             trace.pop()
             continue
         seen.add(key)
+        if (dl := deadlock_result(node, state)) is not None:
+            return dl
         stack.append(moves(node))
     if out_of_budget:
         return CheckResult(
             ok=True,
             bound=f"{bound}; NOT EXHAUSTED: stopped after {max_states} states",
+            verdict="inconclusive",
             explored=len(seen),
             exhausted=False,
         )
-    return CheckResult(ok=True, bound=bound, explored=len(seen))
+    return CheckResult(ok=True, bound=bound, verdict="ok", explored=len(seen))
