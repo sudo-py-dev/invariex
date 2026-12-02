@@ -90,6 +90,19 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return 1
 
 
+def _cmd_targets(args: argparse.Namespace) -> int:
+    import json
+
+    from .targets import find_targets, format_targets
+
+    found = find_targets(args.repo, limit=args.limit, include_tests=args.include_tests)
+    if args.json:
+        print(json.dumps([t.to_dict() for t in found], indent=2))
+    else:
+        print(format_targets(found))
+    return 0
+
+
 def _cmd_specs(_: argparse.Namespace) -> int:
     from .specs import BUILTIN_SPECS, list_specs
 
@@ -183,6 +196,13 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("spec", help="spec name (e.g. toctou) or module path invariex.specs.toctou")
     c.add_argument("--max-threads", type=int, default=None, dest="max_threads")
     c.set_defaults(func=_cmd_check)
+
+    t = sub.add_parser("targets", help="rank a repo's files by concurrency risk and stated intent")
+    t.add_argument("repo")
+    t.add_argument("--limit", type=int, default=10)
+    t.add_argument("--include-tests", action="store_true")
+    t.add_argument("--json", action="store_true")
+    t.set_defaults(func=_cmd_targets)
 
     sp = sub.add_parser("specs", help="list built-in concurrency specs")
     sp.set_defaults(func=_cmd_specs)
