@@ -21,6 +21,7 @@ def test_registry_has_all_tools():
         "run_test",
         "write_patch",
         "find_targets",
+        "find_variants",
         "run_tlc",
         "run_z3",
         "scaffold_repro",

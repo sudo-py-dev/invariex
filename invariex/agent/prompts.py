@@ -47,6 +47,9 @@ Your loop, per target module:
              (turnstile / Shuttle / Loom), fill in the TODOs, then write a deterministic
              reproduction test that FAILS on the current code. No test, no finding.
              This is absolute.
+5b. VARIANTS - once a bug is proven by a failing test, call find_variants with the exact
+             lines that make it and where you proved it. Every other match is a lead (same
+             code pattern, not a proven bug) that needs its own failing test.
 6. FIX     - propose a minimal patch, then re-run the check and the test.
 
 Rules:
