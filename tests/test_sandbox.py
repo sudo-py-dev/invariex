@@ -196,3 +196,53 @@ def test_bwrap_drops_capabilities(repo):
     code = "print([l for l in open('/proc/self/status') if l.startswith('CapEff')][0].split()[1])"
     r = run_sandboxed([PY, "-c", code], repo, BW)
     assert r.stdout.strip() == "0" * 16, r.output
+
+
+# ---- container backend (argv only; no container runtime needed) --------------
+
+
+def _container(**kw):
+    from dataclasses import replace
+
+    from invariex.sandbox import _container_argv
+
+    pol = replace(SandboxPolicy(backend="podman", image="img:1"), **kw)
+    return _container_argv(
+        pol, "podman", "/tmp/invariex-sbx-x", ["true"], {"PATH": "/usr/bin"}, "n1"
+    )
+
+
+def test_container_argv_is_locked_down():
+    a = _container()
+    for flag in ("--network", "none", "--read-only", "--cap-drop", "ALL", "--pull", "never"):
+        assert flag in a
+    assert a[a.index("--name") + 1] == "n1"
+    assert a[a.index("--memory-swap") + 1] == a[a.index("--memory") + 1]
+    assert a[-2:] == ["img:1", "true"]
+    assert "--privileged" not in a
+
+
+def test_container_argv_rejects_option_injection():
+    from dataclasses import replace
+
+    from invariex.sandbox import _container_argv
+
+    with pytest.raises(SandboxUnavailable):
+        _container(image="--privileged")
+    pol = replace(SandboxPolicy(backend="podman", image="img"))
+    with pytest.raises(SandboxUnavailable):
+        _container_argv(pol, "podman", "/tmp/x:/etc:rw", ["true"], {}, "n")
+
+
+def test_container_is_removed_on_timeout(repo, monkeypatch):
+    import invariex.sandbox as sb
+
+    killed = []
+    monkeypatch.setattr(sb, "_kill_container", lambda b, n: killed.append((b, n)))
+    monkeypatch.setattr(sb, "backend_available", lambda name, pol: name == "docker")
+    monkeypatch.setattr(
+        sb, "_container_argv", lambda *a, **k: [PY, "-c", "import time; time.sleep(30)"]
+    )
+    pol = SandboxPolicy(backend="docker", image="img", timeout=1)
+    r = run_sandboxed(["x"], repo, pol)
+    assert r.timed_out and len(killed) == 1 and killed[0][0] == "docker"

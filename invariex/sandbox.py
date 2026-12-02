@@ -29,6 +29,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -268,18 +269,45 @@ def _bwrap_argv(
 
 
 def _container_argv(
-    policy: SandboxPolicy, backend: str, work: str, argv: list[str], env: dict[str, str]
+    policy: SandboxPolicy,
+    backend: str,
+    work: str,
+    argv: list[str],
+    env: dict[str, str],
+    name: str = "",
 ) -> list[str]:
+    if policy.image.startswith("-"):
+        raise SandboxUnavailable("INVARIEX_SANDBOX_IMAGE must not start with '-'")
+    if ":" in work or "," in work:
+        # `-v src:dst:opts` would let a crafted path add mounts or change the mode.
+        raise SandboxUnavailable(f"cannot mount '{work}' into a container (':' or ',' in path)")
     cmd = [
         backend, "run", "--rm", "-i", "--network", "none", "--read-only",
-        "--tmpfs", "/tmp:rw,size=256m", "--cap-drop", "ALL",
+        "--pull", "never", "--ipc", "private",
+        "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges", "--pids-limit", "512",
-        "--memory", f"{policy.memory_mb}m", "-v", f"{work}:{WORKDIR_IN_SANDBOX}:rw",
-        "-w", WORKDIR_IN_SANDBOX,
+        "--memory", f"{policy.memory_mb}m", "--memory-swap", f"{policy.memory_mb}m",
+        "-v", f"{work}:{WORKDIR_IN_SANDBOX}:rw", "-w", WORKDIR_IN_SANDBOX,
     ]  # fmt: skip
+    if name:
+        cmd += ["--name", name]
+    if os.getuid() != 0:
+        # Run as the caller, not as the image's root, so /work stays writable and a
+        # container-root bug starts one step further from the host.
+        if backend == "podman":
+            cmd += ["--userns", "keep-id"]
+        cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
     for k, v in env.items():
         cmd += ["-e", f"{k}={v}"]
     return [*cmd, policy.image, *argv]
+
+
+def _kill_container(backend: str, name: str) -> None:
+    """SIGKILL on the client does not stop the container; remove it explicitly."""
+    try:
+        subprocess.run([backend, "rm", "-f", name], capture_output=True, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def _limits(policy: SandboxPolicy):
@@ -330,6 +358,9 @@ def run_sandboxed(
     err_f = tempfile.NamedTemporaryFile(prefix="invariex-err-", delete=False)
     child_env = scrubbed_env(env)
     sec_fd: int | None = None
+
+    cname = ""
+    cleanup_container = False
     try:
         pass_fds: tuple[int, ...] = ()
         if backend == "bwrap":
@@ -339,7 +370,8 @@ def run_sandboxed(
             popen_env: dict[str, str] | None = {"PATH": child_env["PATH"]}
             cwd = None
         elif backend in ("podman", "docker"):
-            full = _container_argv(policy, backend, work, argv, child_env)
+            cname = f"invariex-{uuid.uuid4().hex[:12]}"
+            full = _container_argv(policy, backend, work, argv, child_env, cname)
             popen_env, cwd = {"PATH": child_env["PATH"]}, None
         else:
             full, popen_env, cwd = argv, child_env, work
@@ -367,6 +399,7 @@ def run_sandboxed(
             except (ProcessLookupError, PermissionError):
                 proc.kill()
             proc.wait()
+            cleanup_container = bool(cname)
         out_f.close()
         err_f.close()
         stdout, t1 = _read_capped(out_f.name, policy.max_output)
@@ -383,6 +416,9 @@ def run_sandboxed(
     finally:
         if sec_fd is not None:
             os.close(sec_fd)
+
+        if cname and (cleanup_container or sys.exc_info()[0] is not None):
+            _kill_container(backend, cname)  # SIGKILL on the client leaves the container up
         for f in (out_f, err_f):
             try:
                 f.close()
