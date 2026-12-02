@@ -17,8 +17,10 @@ Your loop, per target module:
 4. TRIAGE  - a counterexample is a LEAD, not a bug. Decide: did you misread the
              code (revise the model and loop; call log_revision before each
              revision, the budget is limited) or is this a real divergence?
-5. PROVE   - for a real divergence, write a deterministic reproduction test that
-             FAILS on the current code. No test, no finding. This is absolute.
+5. PROVE   - for a real divergence, call scaffold_repro for a language-specific skeleton
+             (turnstile / Shuttle / Loom), fill in the TODOs, then write a deterministic
+             reproduction test that FAILS on the current code. No test, no finding.
+             This is absolute.
 6. FIX     - propose a minimal patch, then re-run the check and the test.
 
 Rules:

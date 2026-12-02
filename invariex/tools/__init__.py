@@ -8,6 +8,7 @@ sandbox-aware wrapper that returns structured results the agent can act on.
 from .base import ANTHROPIC_TOOL_SCHEMAS, Tool, ToolResult, registry
 from .differential import RunDifferential
 from .fs import Grep, ReadFile, WriteFile
+from .harness import ScaffoldRepro
 from .lean import LeanBuild, RunCheck, WriteLean
 from .repro import RunTest, WritePatch, WriteTest
 from .sanity import CheckModelSanity
@@ -23,6 +24,7 @@ __all__ = [
     "RunCheck",
     "RunDifferential",
     "RunTest",
+    "ScaffoldRepro",
     "Tool",
     "ToolResult",
     "WriteFile",
