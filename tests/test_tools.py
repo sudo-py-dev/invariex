@@ -14,6 +14,7 @@ def test_registry_has_all_tools():
         "run_differential",
         "run_linearizability",
         "run_http_race",
+        "run_with_faults",
         "write_test",
         "run_test",
         "write_patch",
