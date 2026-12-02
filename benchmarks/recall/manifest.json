@@ -1,0 +1,84 @@
+{
+  "cases": [
+    {
+      "id": "drb_lost_update",
+      "benchmark": "DataRaceBench",
+      "source_ref": "pattern: shared sum updated in a parallel loop with no reduction or critical section",
+      "engine": "lin",
+      "description": "Read-modify-write on a shared sum.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "jacontebe_double_init",
+      "benchmark": "JaConTeBe",
+      "source_ref": "pattern: check-then-put on a shared map builds the value twice",
+      "engine": "lin",
+      "description": "Two threads both build the value for one key.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "gobench_lock_released_midway",
+      "benchmark": "GoBench",
+      "source_ref": "pattern: mutex dropped between the read and the write of one update",
+      "engine": "lin",
+      "description": "The lock is held for the read and again for the write, not across both.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "drb_unguarded_flag",
+      "benchmark": "DataRaceBench",
+      "source_ref": "pattern: flag written under a lock but polled without it",
+      "engine": "lockdiscipline",
+      "description": "Field written under the lock, read bare.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "gobench_unguarded_reset",
+      "benchmark": "GoBench",
+      "source_ref": "pattern: counter guarded by a mutex in one method, reset without it in another",
+      "engine": "lockdiscipline",
+      "description": "A reset path forgets the mutex.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "kettle_limit_overrun",
+      "benchmark": "Jepsen-adjacent (web race class, Kettle 'single-packet attack')",
+      "source_ref": "pattern: limit checked, awaited I/O, limit spent after",
+      "engine": "asynccheck",
+      "description": "Single-use code checked, then spent after an await.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "jacontebe_lock_order",
+      "benchmark": "JaConTeBe",
+      "source_ref": "pattern: two locks taken in opposite orders by two threads",
+      "engine": "checker",
+      "description": "AB/BA deadlock.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "jepsen_lost_update",
+      "benchmark": "Jepsen",
+      "source_ref": "pattern: read-modify-write on a register with no compare-and-set",
+      "engine": "checker",
+      "description": "Two clients read the register then write back value+1.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "jepsen_stale_read",
+      "benchmark": "Jepsen",
+      "source_ref": "pattern: deposed leader keeps serving reads after a leader change",
+      "engine": "checker",
+      "description": "A read begun after an acknowledged write returns the old value.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "jepsen_ack_before_fsync",
+      "benchmark": "Jepsen",
+      "source_ref": "pattern: write acknowledged before it is flushed to disk",
+      "engine": "checker",
+      "description": "A crash after the ack and before fsync loses an acknowledged write.",
+      "provenance": "written from the description of the bug class; not code from the benchmark"
+    }
+  ]
+}
