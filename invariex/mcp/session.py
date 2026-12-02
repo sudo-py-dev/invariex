@@ -120,7 +120,8 @@ SESSION_TOOLS: list[dict[str, Any]] = [
             "the riskiest files in the repo, and the workflow to follow. Then call the "
             "invariex_* agent tools with that session id (find_targets, read_file, "
             "write_file, find_variants, run_linearizability, run_http_race, run_with_faults, "
-            "run_simulation, run_stress, run_isolation, run_differential, check_model_sanity, "
+            "run_simulation, run_stress, run_isolation, run_differential, "
+            "check_model_sanity, run_crash_points, "
             "run_check, scaffold_repro, write_test, run_test, write_patch, log_revision), "
             "and finish with invariex_session_finish."
         ),

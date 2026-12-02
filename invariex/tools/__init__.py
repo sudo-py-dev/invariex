@@ -9,6 +9,7 @@ sandbox-aware wrapper that returns structured results the agent can act on.
 
 from .backends import RunTlc, RunZ3
 from .base import ANTHROPIC_TOOL_SCHEMAS, Tool, ToolResult, registry
+from .crash import RunCrashPoints
 from .differential import RunDifferential
 from .faults import RunWithFaults
 from .fs import Grep, ReadFile, WriteFile
@@ -33,6 +34,7 @@ __all__ = [
     "LeanBuild",
     "ReadFile",
     "RunCheck",
+    "RunCrashPoints",
     "RunDifferential",
     "RunHttpRace",
     "RunIsolation",
