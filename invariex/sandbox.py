@@ -428,7 +428,11 @@ def _cgroup_prefix(policy: SandboxPolicy) -> list[str]:
             # (oom-kill) can be read; _scope_result resets it. Clean scopes are GC'd.
             "systemd-run", "--user", "--scope", "--quiet",
             "-p", f"MemoryMax={mem}M", "-p", "MemorySwapMax=0",
-            "-p", f"TasksMax={policy.tasks_max}", "--",
+            "-p", f"TasksMax={policy.tasks_max}",
+            # Pinned, not inherited: only `stop` both ends the run and records
+            # Result=oom-kill (`kill` and `continue` leave Result=success), and a
+            # host DefaultOOMPolicy=continue would otherwise hide budget kills.
+            "-p", "OOMPolicy=stop", "--",
         ]  # fmt: skip
         ok = False
         if shutil.which("systemd-run"):
@@ -469,14 +473,17 @@ def _scope_result(unit: str) -> str:
             ["systemctl", "--user", "show", "-p", "Result", "--value", unit],
             capture_output=True, text=True, timeout=10, check=False, env=env,
         ).stdout.strip()  # fmt: skip
-        if out and out != "success":
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if out and out != "success":
+        try:  # best effort: a failed cleanup must not lose the result already read
             subprocess.run(
                 ["systemctl", "--user", "reset-failed", unit],
                 capture_output=True, timeout=10, check=False, env=env,
             )  # fmt: skip
-        return out
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return out
 
 
 def dir_usage(path: str, limit: int | None = None) -> int:
