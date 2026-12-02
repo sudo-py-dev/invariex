@@ -109,6 +109,15 @@ claude mcp add invariex -- invariex mcp
 Full setup for **Claude Code, Claude Desktop, Cursor, Codex, Windsurf, Cline, and
 Zed** is in [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
 
+### Using it with codehawk
+
+[codehawk](https://github.com/sudo-py-dev/codehawk) reviews code by reading it. invariex
+covers what reading cannot settle: concurrency and distributed-systems bugs, proven by a
+test that fails on the unmodified code. Each scan also writes `invariex-codehawk.json`
+(`{"findings": [...], "notes": [...]}`) in codehawk's findings shape (category
+`concurrency`, confidence `high`, score deduction from the quality track). Merge its
+`findings` into `.codehawk/findings.json`; unproven leads appear only in `notes`.
+
 ### Running untrusted code safely
 
 A scan executes code the repo's author wrote (its tests) and code an LLM wrote after

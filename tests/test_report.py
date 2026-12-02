@@ -100,3 +100,29 @@ def test_finding_roundtrips_schedule():
 
     job = job_from_dict(job_to_dict(_traced_job()))
     assert job.findings[0].schedule.startswith("T0:read") and len(job.findings[0].trace) == 3
+
+
+def test_codehawk_export_shape_and_unproven_leads(tmp_path):
+    from invariex.models import Candidate
+    from invariex.report import to_codehawk
+
+    job = _traced_job()
+    lead = Candidate(target="other.rs", counterexample={"ok": False}, description="maybe")
+    job.candidates.append(lead)
+    out = to_codehawk(job)
+    f = out["findings"][0]
+    assert f["id"] == "INV-001" and f["category"] == "concurrency" and f["confidence"] == "high"
+    assert f["severity"] == "critical" and f["scoreDeduction"] == 25
+    assert f["file"] == "lease.rs" and f["line"] == 12 and f["candidates"] == []
+    assert "T0:read -> !leader_change -> T1:write" in f["description"]
+    assert "cargo test --test repro" in f["description"] and "git apply" in f["fix"]
+    assert "exploit" not in f  # quality-track shape
+    assert any("other.rs" in n for n in out["notes"])  # leads are notes, not findings
+    assert len(out["findings"]) == 1
+
+
+def test_write_reports_emits_codehawk_file(tmp_path):
+    import json
+
+    paths = write_reports(_traced_job(), tmp_path)
+    assert json.loads(open(paths["codehawk"]).read())["findings"]
