@@ -115,6 +115,7 @@ class Orchestrator:
         # A counterexample is a lead. Record it, then try to prove it.
         cand.phase = Phase.TRIAGE
         cand.counterexample = ce
+        cand.model_validation = result.validation or {"status": "unvalidated", "total": 0}
         cand.description = ce.get("violated", "model counterexample")
         trace = ce.get("trace", [])
         if trace:
@@ -152,6 +153,7 @@ class Orchestrator:
                 source_file=target,
                 repro_command=cand.repro_command,
                 repro_runs=cand.repro_runs,
+                model_validation=cand.model_validation,
             )
         )
         self.store.save(job)

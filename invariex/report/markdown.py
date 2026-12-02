@@ -37,6 +37,7 @@ def to_markdown(job: Job) -> str:
             "",
             f"- **Impact:** {f.impact.value}",
             f"- **Bound:** {f.bound}",
+            f"- **Model vs code:** {_validation_line(f.model_validation)}",
             f"- **Reproduction:** `{f.repro_test_path}`",
             f"- **Verified by:** `{f.repro_command}` ({f.repro_runs} identical failing runs)"
             if f.repro_command
@@ -60,3 +61,16 @@ def _leads_section(leads) -> list[str]:
         out.append(f"- `{c.target}`: {c.description} ({note})")
     out.append("")
     return out
+
+
+def _validation_line(v: dict) -> str:
+    status = (v or {}).get("status", "unvalidated")
+    total = (v or {}).get("total", 0)
+    if status == "validated":
+        return f"validated, 0 mismatches on {total} cases (seed {v.get('seed', 0)})"
+    if status == "mismatch":
+        return (
+            f"**mismatch** on {v.get('mismatch_count', 0)}/{total} cases: the model disagrees "
+            "with the code, so the check result may be a modelling artefact"
+        )
+    return "unvalidated: the model was never compared with the real code"

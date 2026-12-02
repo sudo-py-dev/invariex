@@ -60,6 +60,8 @@ class ClaudeAgent:
                     payload = {"ok": r.ok, "content": r.content, "data": r.data}
                     if r.data and r.data.get("ok") is False and "trace" in r.data:
                         out.counterexample = r.data
+                    if tu.name == "run_differential" and r.data:
+                        out.validation = r.data
                     if tu.name == "write_test" and r.ok:
                         last_test_path = str(tu.input.get("path", ""))
                     if tu.name == "run_test" and r.data and r.data.get("passed") is False:
