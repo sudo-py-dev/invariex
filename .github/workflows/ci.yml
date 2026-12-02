@@ -5,11 +5,13 @@ name: ci
 #   heavy  macOS and Windows test jobs plus the sandbox jobs (ubuntu and arm). Runs on every
 #          push to main, on manual runs, and on PRs that carry the "full-ci" label.
 # To run the heavy tier on a PR, add the label "full-ci". It stays on for later pushes
-# while the label is attached. Other labels do not trigger or cancel anything.
-# Docs-only changes (docs/, assets/, *.md, LICENSE) skip this workflow. CodeQL and
-# DevSkim have their own triggers and are not affected.
-# "ci-ok" is the one check that says the tiers that were due all passed. Mark it as
-# required in branch protection if you want a hard gate.
+# while the label is attached.
+# Docs-only changes (docs/, assets/, *.md, LICENSE) skip this workflow on main. On a PR
+# the workflow always runs, so "ci-ok" always reports; plan finds a docs-only PR and the
+# test jobs skip. CodeQL and DevSkim have their own triggers and are not affected.
+# "ci-ok" is the one check that says the tiers that were due all passed. It is required
+# on main by the "protect" ruleset. Every PR event, labels included, produces a real
+# result: a skipped required check counts as passing, so no event may skip ci-ok.
 
 on:
   push:
@@ -17,21 +19,23 @@ on:
     paths-ignore: ["docs/**", "assets/**", "**.md", "LICENSE"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths-ignore: ["docs/**", "assets/**", "**.md", "LICENSE"]
   workflow_dispatch:
 
-# A new push to a PR cancels that PR's older runs. Runs on main are never cancelled.
-# Adding an unrelated label gets its own group so it cannot cancel a real run.
+permissions:
+  contents: read
+  pull-requests: read  # plan lists the PR's changed files
+
+# A new event on a PR cancels that PR's older runs; the new run reports ci-ok in their
+# place. Runs on main are never cancelled.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'noop' || 'run' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plan:
-    # Skip when someone only added an unrelated label.
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-latest
     outputs:
+      code: ${{ steps.p.outputs.code }}
       heavy: ${{ steps.p.outputs.heavy }}
       matrix: ${{ steps.p.outputs.matrix }}
     steps:
@@ -39,7 +43,24 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # code=false only for a PR whose every changed file is docs. Anything unclear
+          # (API error, no files, the API's 3000-file cap) counts as code.
+          code=true
+          if [ "$EVENT" = pull_request ] &&
+            files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename'); then
+            code=false
+            n=0
+            while IFS= read -r f; do
+              n=$((n + 1))
+              case "$f" in docs/*|assets/*|*.md|LICENSE) ;; *) code=true ;; esac
+            done <<< "$files"
+            if [ "$n" -ge 3000 ]; then code=true; fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
           heavy=false
           if [ "$EVENT" != pull_request ] || echo "$LABELS" | grep -q '"full-ci"'; then heavy=true; fi
           fast='{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.11"},{"os":"ubuntu-latest","python-version":"3.12"},{"os":"ubuntu-latest","python-version":"3.13"}'
@@ -50,6 +71,7 @@ jobs:
 
   test:
     needs: plan
+    if: needs.plan.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -87,7 +109,7 @@ jobs:
   # must run, on both supported seccomp arches (real arm64 hardware, not emulation).
   sandbox:
     needs: plan
-    if: needs.plan.outputs.heavy == 'true'
+    if: needs.plan.outputs.code == 'true' && needs.plan.outputs.heavy == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -119,11 +141,12 @@ jobs:
           INVARIEX_TEST_REQUIRE_SANDBOX: bwrap,cgroup
         run: uv run pytest tests/test_sandbox.py tests/test_seccomp.py -rs
 
-  # Single gate for branch protection. Fails if any job that was due failed or was
-  # cancelled; passes when the heavy tier was correctly skipped.
+  # Single gate for branch protection. Fails if plan did not succeed or any job that was
+  # due failed or was cancelled; passes when a tier was correctly skipped (heavy tier off,
+  # or a docs-only PR).
   ci-ok:
     needs: [plan, test, sandbox]
-    if: always() && needs.plan.result != 'skipped'
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check results
@@ -131,4 +154,5 @@ jobs:
           RESULTS: ${{ needs.plan.result }} ${{ needs.test.result }} ${{ needs.sandbox.result }}
         run: |
           echo "plan test sandbox: $RESULTS"
+          case "$RESULTS" in success\ *) ;; *) exit 1 ;; esac
           case "$RESULTS" in *failure*|*cancelled*) exit 1 ;; esac
