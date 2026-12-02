@@ -24,6 +24,10 @@ The search is the Wing & Gong algorithm with Lowe's memoisation: depth-first ove
 checks each part on its own (P-compositionality), which keeps maps and key-value
 stores tractable.
 
+When a plan fails it is shrunk (see :func:`shrink_plan`): threads, calls and
+arguments are dropped one at a time, each candidate re-recorded several times, and
+the smallest plan that still fails is reported next to the original.
+
 A history that is linearizable is evidence, not proof: it covers only the
 schedules that actually happened in the recorded runs. A violation is a lead the
 agent must still turn into a failing reproduction test.
@@ -45,6 +49,9 @@ Plan = list  # per-thread list of [op, args]
 History = list  # list of event dicts (see Operation)
 
 DEFAULT_MAX_STATES = 200_000
+SHRINK_ATTEMPTS = 20  # recordings per candidate plan: a race is rare, one clean run proves nothing
+SHRINK_MAX_CANDIDATES = 200  # hard cap on candidate plans tried
+SHRINK_MAX_SECONDS = 60.0
 _INF = float("inf")
 
 
@@ -350,6 +357,9 @@ class LinReport:
     round: int | None = None
     history: list[dict[str, Any]] = field(default_factory=list)
     result: LinResult | None = None
+    original_plan: list[Any] | None = None  # the plan that first failed
+    minimal_plan: list[Any] | None = None  # smallest plan found that still fails
+    shrink: dict[str, Any] = field(default_factory=dict)  # candidates, attempts, status, note
 
     @property
     def bound(self) -> str:
@@ -372,6 +382,10 @@ class LinReport:
         }
         if self.status == "violation" and self.result is not None:
             out.update(_counterexample(self))
+            if self.original_plan is not None:
+                out["original_plan"] = self.original_plan
+                out["minimal_plan"] = self.minimal_plan
+                out["shrink"] = self.shrink
         return out
 
 
@@ -395,6 +409,9 @@ def _counterexample(rep: LinReport) -> dict[str, Any]:
             f"T{s['thread']}:{s['call']} returned {_short(s['observed'])}, "
             f"but run sequentially it returns {_short(s['expected'])}"
         )
+    if rep.original_plan is not None:
+        lines.append(f"original plan: {_plan_label(rep.original_plan)}")
+        lines.append(f"minimal plan:  {_plan_label(rep.minimal_plan or [])}  ({_shrink_note(rep)})")
     violated = "not linearizable: no sequential order of these calls explains their results" + (
         f" (partition {_short(r.partition)})" if r and r.partition is not None else ""
     )
@@ -410,6 +427,199 @@ def _counterexample(rep: LinReport) -> dict[str, Any]:
     }
 
 
+def _plan_label(plan: Sequence[Sequence[Any]]) -> str:
+    """``2 threads x 1 call: T0[incr()] T1[incr()]``."""
+    calls = [len(t) for t in plan]
+    shape = f"{len(plan)} thread{'s' * (len(plan) != 1)}"
+    if calls and len(set(calls)) == 1:
+        shape += f" x {calls[0]} call{'s' * (calls[0] != 1)}"
+    else:
+        shape += f", {sum(calls)} calls"
+    body = " ".join(
+        f"T{i}["
+        + ", ".join(
+            Operation(0, i, str(c[0]), c[1] if len(c) > 1 else None, None, 0, 0).label(
+                with_result=False
+            )
+            for c in t
+        )
+        + "]"
+        for i, t in enumerate(plan)
+    )
+    return f"{shape}: {body}"
+
+
+def _shrink_note(rep: LinReport) -> str:
+    sh = rep.shrink
+    return (
+        f"{sh.get('candidates', 0)} candidates x {sh.get('attempts', 0)} recordings, "
+        f"{sh.get('status', 'done')}"
+    )
+
+
+def _size(v: Any) -> int:
+    """A rough size so each simplification step is strictly smaller (it terminates)."""
+    if v is None:
+        return 0
+    if isinstance(v, bool):
+        return 1
+    if isinstance(v, int):
+        return 1 + abs(v)
+    if isinstance(v, float):
+        return 1 + int(abs(v))
+    if isinstance(v, (str, bytes)):
+        return 1 + len(v)
+    if isinstance(v, (list, tuple)):
+        return 1 + sum(_size(x) for x in v)
+    if isinstance(v, dict):
+        return 1 + sum(_size(k) + _size(x) for k, x in v.items())
+    return 2
+
+
+def _simpler(v: Any) -> list[Any]:
+    """Candidate replacements for an argument, all strictly smaller than ``v``."""
+    out: list[Any] = []
+    if v is None or isinstance(v, bool):
+        return out
+    out.append(None)
+    if isinstance(v, (int, float)):
+        step = 1 if v > 0 else -1
+        out += [0, 1, int(v) // 2, v - step]
+        if isinstance(v, float):
+            out = [None, 0.0, float(int(v) // 2)]
+    elif isinstance(v, str):
+        out += ["", v[: len(v) // 2], v[:1]]
+    elif isinstance(v, (list, tuple)):
+        out.append(type(v)())
+        if len(v) <= 8:
+            for i in range(len(v)):
+                out.append(type(v)([*v[:i], *v[i + 1 :]]))
+            for i, x in enumerate(v):
+                for c in _simpler(x)[:2]:
+                    out.append(type(v)([*v[:i], c, *v[i + 1 :]]))
+    elif isinstance(v, dict):
+        out.append({})
+        if len(v) <= 8:
+            for k in v:
+                out.append({a: b for a, b in v.items() if a != k})
+    seen: list[Any] = []
+    res = []
+    for c in out:
+        if c != v and _size(c) < _size(v) and c not in seen:
+            seen.append(c)
+            res.append(c)
+    return res
+
+
+def shrink_plan(
+    plan: Sequence[Sequence[Sequence[Any]]],
+    fails: Callable[[list[Any]], bool],
+    *,
+    max_candidates: int = SHRINK_MAX_CANDIDATES,
+    max_seconds: float = SHRINK_MAX_SECONDS,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Delta-debug ``plan`` down to a smaller plan for which ``fails(plan)`` is still true.
+
+    Greedy passes to a fixpoint: drop a whole thread, drop one call, simplify one
+    argument. ``fails`` must be true for ``plan`` itself. The budget (candidates or
+    seconds) ends the search early with the best plan so far, never a worse one.
+    """
+    cur = [[list(c) for c in t] for t in plan]
+    stats: dict[str, Any] = {"candidates": 0, "status": "minimal"}
+    deadline = time.monotonic() + max_seconds
+
+    def try_(cand: list[Any]) -> bool:
+        if stats["candidates"] >= max_candidates or time.monotonic() > deadline:
+            raise _Budget
+        stats["candidates"] += 1
+        return fails(cand)
+
+    try:
+        changed = True
+        while changed:
+            changed = False
+            for i in range(len(cur)):  # drop threads
+                if len(cur) > 1 and i < len(cur):
+                    cand = cur[:i] + cur[i + 1 :]
+                    if try_(cand):
+                        cur, changed = cand, True
+                        break
+            if changed:
+                continue
+            for i, t in enumerate(cur):  # drop calls
+                for j in range(len(t)):
+                    cand = [*cur[:i], t[:j] + t[j + 1 :], *cur[i + 1 :]]
+                    cand = [x for x in cand if x]
+                    if cand and try_(cand):
+                        cur, changed = cand, True
+                        break
+                if changed:
+                    break
+            if changed:
+                continue
+            for i, t in enumerate(cur):  # simplify arguments
+                for j, call in enumerate(t):
+                    args = call[1] if len(call) > 1 else None
+                    for new in _simpler(args):
+                        nc = [call[0], new]
+                        cand = [*cur[:i], [*t[:j], nc, *t[j + 1 :]], *cur[i + 1 :]]
+                        if try_(cand):
+                            cur, changed = cand, True
+                            break
+                    if changed:
+                        break
+                if changed:
+                    break
+    except _Budget:
+        stats["status"] = "budget reached, may not be minimal"
+    return cur, stats
+
+
+class _Budget(Exception):
+    pass
+
+
+def _shrink_report(
+    rep: LinReport,
+    spec: Spec,
+    plan: Any,
+    histories: Callable[[list[Any]], list[History]],
+    max_states: int,
+    attempts: int,
+) -> None:
+    """Replace ``rep``'s history by the one from the smallest plan that still fails."""
+    best: dict[str, Any] = {}
+
+    def fails(cand: list[Any]) -> bool:
+        try:
+            hs = histories([cand] * attempts)
+            if len(hs) != attempts:
+                return False
+            for h in hs:
+                r = check_history(h, spec, max_states)
+                if r.status == "violation":
+                    best.update(history=list(h), result=r, plan=cand)
+                    return True
+        except Exception:
+            return False
+        return False
+
+    rep.original_plan = [[list(c) for c in t] for t in plan]
+    minimal, stats = shrink_plan(plan, fails)
+    stats["attempts"] = attempts
+    rep.shrink = stats
+    if best and best["plan"] == minimal:
+        rep.history, rep.result = best["history"], best["result"]
+        rep.minimal_plan = minimal
+    elif minimal == rep.original_plan:
+        rep.minimal_plan = minimal  # nothing smaller fails; keep the original history
+    else:
+        # the last failing candidate recorded is the minimal one; fall back to it
+        rep.minimal_plan = best.get("plan", rep.original_plan)
+        if best:
+            rep.history, rep.result = best["history"], best["result"]
+
+
 def hunt(
     spec: Spec,
     generate: Callable[[random.Random], Sequence[Sequence[Sequence[Any]]]],
@@ -418,11 +628,15 @@ def hunt(
     rounds: int = 200,
     seed: int = 0,
     max_states: int = DEFAULT_MAX_STATES,
+    shrink: bool = True,
+    shrink_attempts: int = SHRINK_ATTEMPTS,
 ) -> LinReport:
     """Generate ``rounds`` plans, record a history for each, stop at the first violation.
 
     ``histories(plans)`` returns one history per plan: :func:`record` on a Python
-    object, or the output of an external command for other languages.
+    object, or the output of an external command for other languages. On a violation
+    the plan is shrunk (``shrink``) by re-recording smaller plans through the same
+    callback, so the callback must be able to run plans it has not seen before.
     """
     rng = random.Random(seed)
     plans = [generate(rng) for _ in range(rounds)]
@@ -448,6 +662,8 @@ def hunt(
         rep.explored += r.explored
         if r.status == "violation":
             rep.status, rep.round, rep.history, rep.result = "violation", i, list(h), r
+            if shrink:
+                _shrink_report(rep, spec, plans[i], histories, max_states, shrink_attempts)
             return rep
         if r.status == "inconclusive":
             rep.inconclusive += 1
@@ -487,6 +703,7 @@ def hunt_module(
     rounds: int = 200,
     seed: int = 0,
     recorded: list[History] | None = None,
+    shrink: bool = True,
 ) -> LinReport:
     """Run :func:`hunt` from a harness module (see the ``run_linearizability`` tool)."""
     spec = spec_from_module(mod)
@@ -496,7 +713,10 @@ def hunt_module(
         histories = record_all(mod.make, mod.apply, seed=seed)
     else:
         raise ValueError("no real code: define make/apply or pass a real command")
-    return hunt(spec, mod.generate, histories, rounds=rounds, seed=seed)
+    # Fixed histories cannot be re-recorded for smaller plans, so they are never shrunk.
+    return hunt(
+        spec, mod.generate, histories, rounds=rounds, seed=seed, shrink=shrink and recorded is None
+    )
 
 
 def plans_from_module(mod: Any, rounds: int, seed: int) -> list[Any]:
@@ -538,5 +758,6 @@ __all__ = [
     "plans_from_module",
     "record",
     "record_all",
+    "shrink_plan",
     "spec_from_module",
 ]
