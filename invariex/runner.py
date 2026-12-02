@@ -78,6 +78,24 @@ elif mode == "faults":
         print(json.dumps(check_faults(req["cfg"], os.getcwd()), default=repr))
     except ValueError as e:
         print(json.dumps({"error": str(e)}))
+elif mode == "sim":
+    from invariex.simulation import explore
+    cfg = req["cfg"]
+    mod = _load(cfg["module"])
+    main = getattr(mod, cfg.get("entry") or "main", None)
+    if not callable(main):
+        print(json.dumps({"error": "module has no callable entry (default `main(net)`)"}))
+        raise SystemExit(0)
+    net = {k: cfg[k] for k in ("drop", "duplicate", "min_delay", "max_delay") if k in cfg}
+    print(json.dumps(explore(main, cfg["seeds"], cfg["start_seed"],
+                             getattr(mod, "CHECK", None), **net), default=repr))
+elif mode == "crash":
+    import os
+    from invariex.crashpoints import check_crashes
+    try:
+        print(json.dumps(check_crashes(req["cfg"], os.getcwd()), default=repr))
+    except ValueError as e:
+        print(json.dumps({"error": str(e)}))
 elif mode == "lin_plans":
     from invariex.linearizability import plans_from_module
     mod = _load(req["module"])
@@ -236,6 +254,24 @@ def sandbox_http_race(
     return out
 
 
+def sandbox_sim(cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None) -> dict[str, Any]:
+    """Explore seeds of a simulated asyncio program, entirely inside the sandbox."""
+    out = _call({"mode": "sim", "cfg": cfg}, workdir, policy)
+    if "error" in out and "verdict" not in out:
+        raise RunnerError(out["error"])
+    return out
+
+
+def sandbox_crash(
+    cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None
+) -> dict[str, Any]:
+    """Record a workload and replay its crash states, workload and recovery both sandboxed."""
+    out = _call({"mode": "crash", "cfg": cfg}, workdir, policy)
+    if "error" in out and "verdict" not in out:
+        raise RunnerError(out["error"])
+    return out
+
+
 def sandbox_faults(
     cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None
 ) -> dict[str, Any]:
@@ -252,11 +288,13 @@ __all__ = [
     "check_module",
     "is_builtin",
     "sandbox_cases",
+    "sandbox_crash",
     "sandbox_diff",
     "sandbox_faults",
     "sandbox_http_race",
     "sandbox_isolation",
     "sandbox_lin",
     "sandbox_lin_plans",
+    "sandbox_sim",
     "sanity_module",
 ]
