@@ -7,10 +7,20 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          - { os: macos-latest, python-version: "3.10" }
+          - { os: macos-latest, python-version: "3.13" }
+          - { os: windows-latest, python-version: "3.10" }
+          - { os: windows-latest, python-version: "3.13" }
+    defaults:
+      run:
+        shell: bash  # Git Bash on Windows, so the smoke checks below run everywhere
     steps:
       - uses: actions/checkout@v4
       - name: Install uv
@@ -33,7 +43,9 @@ jobs:
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | uv run invariex mcp | grep -q invariex_check && echo "MCP tools listed"
+            | uv run invariex mcp > mcp.out
+          # grep the captured output: `| grep -q` exits early and races the server.
+          grep -q invariex_check mcp.out && echo "MCP tools listed"
 
   # The bwrap, seccomp and cgroup tests skip where the tools are missing; here they
   # must run, on both supported seccomp arches (real arm64 hardware, not emulation).

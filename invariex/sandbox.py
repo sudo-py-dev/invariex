@@ -18,12 +18,18 @@ Backends, strongest first: ``bwrap`` (bubblewrap), ``podman``/``docker`` (needs
 scrubbed environment but **no network or filesystem isolation**, so it only runs
 when the user explicitly opts in. With no strong backend and no opt-in, execution
 is refused rather than silently falling back.
+
+Platforms: bwrap (and its seccomp filter and cgroup scope) is Linux only. On macOS
+and Windows the strong backends are podman/docker; ``none`` still applies what
+the OS offers (rlimits on macOS, a scrubbed environment and a killed process tree
+on both).
 """
 
 from __future__ import annotations
 
 import os
-import resource
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -36,12 +42,21 @@ from pathlib import Path
 
 from .seccomp import build_filter
 
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None  # type: ignore[assignment]
+
+IS_WINDOWS = os.name == "nt"
+
 WORKDIR_IN_SANDBOX = "/work"
 _STRONG = ("bwrap", "podman", "docker")
 
 # Only these variables are passed through. Everything else (tokens, API keys,
 # cloud credentials, SSH agent sockets) is dropped.
 _ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ")
+# Windows cannot start most programs (Python included) without these. None is a secret.
+_ENV_ALLOW_WINDOWS = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "TEMP", "TMP")
 
 _COPY_IGNORE_BASE = shutil.ignore_patterns(
     ".git", ".invariex", "node_modules", "target", ".venv", "venv", "__pycache__", ".tox"
@@ -215,8 +230,10 @@ def ensure_available(policy: SandboxPolicy) -> str:
 
 
 def scrubbed_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k in _ENV_ALLOW}
-    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    allow = {*_ENV_ALLOW, *(_ENV_ALLOW_WINDOWS if IS_WINDOWS else ())}
+    # os.environ keys are upper-case on Windows ("Path" -> "PATH").
+    env = {k: v for k, v in os.environ.items() if k.upper() in allow}
+    env.setdefault("PATH", os.defpath if IS_WINDOWS else "/usr/local/bin:/usr/bin:/bin")
     env["HOME"] = "/tmp/home"
     env.update(extra or {})
     return env
@@ -355,7 +372,9 @@ def _container_argv(
 ) -> list[str]:
     if policy.image.startswith("-"):
         raise SandboxUnavailable("INVARIEX_SANDBOX_IMAGE must not start with '-'")
-    if ":" in work or "," in work:
+    # A Windows drive prefix ("C:") is the one ':' docker parses itself.
+    bare = work[2:] if IS_WINDOWS and re.match(r"^[A-Za-z]:[\\/]", work) else work
+    if ":" in bare or "," in work:
         # `-v src:dst:opts` would let a crafted path add mounts or change the mode.
         raise SandboxUnavailable(f"cannot mount '{work}' into a container (':' or ',' in path)")
     cmd = [
@@ -368,7 +387,7 @@ def _container_argv(
     ]  # fmt: skip
     if name:
         cmd += ["--name", name]
-    if os.getuid() != 0:
+    if hasattr(os, "getuid") and os.getuid() != 0:
         # Run as the caller, not as the image's root, so /work stays writable and a
         # container-root bug starts one step further from the host.
         if backend == "podman":
@@ -501,7 +520,8 @@ def dir_usage(path: str, limit: int | None = None) -> int:
                         st = e.stat(follow_symlinks=False)
                     except OSError:
                         continue
-                    total += st.st_blocks * 512
+                    blocks = getattr(st, "st_blocks", None)  # absent on Windows
+                    total += blocks * 512 if blocks is not None else st.st_size
                     if e.is_dir(follow_symlinks=False):
                         stack.append(e.path)
                     if limit is not None and total > limit:
@@ -512,17 +532,85 @@ def dir_usage(path: str, limit: int | None = None) -> int:
 
 
 def _limits(policy: SandboxPolicy):
+    """A ``preexec_fn`` applying rlimits in the child, or None where there is none (Windows)."""
+    if IS_WINDOWS or resource is None:
+        return None
+    limits = [
+        (resource.RLIMIT_CORE, 0),
+        (resource.RLIMIT_CPU, policy.cpu_seconds),
+        (resource.RLIMIT_FSIZE, policy.max_file_mb * 1024 * 1024),
+    ]
+    if policy.memory_mb > 0:
+        limits.append((resource.RLIMIT_AS, policy.memory_mb * 1024 * 1024))
+
     def apply() -> None:
         os.setsid()
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        resource.setrlimit(resource.RLIMIT_CPU, (policy.cpu_seconds, policy.cpu_seconds))
-        fsize = policy.max_file_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
-        if policy.memory_mb > 0:
-            mem = policy.memory_mb * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
+        for res, value in limits:
+            try:
+                resource.setrlimit(res, (value, value))
+            except (ValueError, OSError):
+                # macOS refuses some (RLIMIT_AS above the hard limit, or unsupported);
+                # failing here would abort every run, so keep the limits that do apply.
+                pass
 
     return apply
+
+
+def _popen_platform_kwargs(policy: SandboxPolicy) -> dict:
+    if IS_WINDOWS:
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"preexec_fn": _limits(policy)}
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill the child and everything it started."""
+    if IS_WINDOWS:
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True, timeout=20, check=False,
+            )  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        proc.kill()
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+
+
+def split_command(command: str) -> list[str]:
+    """Split a command line into argv the way the host's shell would.
+
+    POSIX ``shlex`` treats ``\\`` as an escape, which mangles Windows paths
+    (``D:\\a\\python.exe`` -> ``D:apython.exe``). On Windows, split without
+    escapes and drop the outer quotes ourselves.
+    """
+    if not IS_WINDOWS:
+        return shlex.split(command)
+    parts = shlex.split(command, posix=False)
+    return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'" else p for p in parts]
+
+
+def _host_env(child_env: dict[str, str]) -> dict[str, str]:
+    """What the wrapper process (bwrap, docker, podman) itself needs to start."""
+    keep = ("PATH", *(_ENV_ALLOW_WINDOWS if IS_WINDOWS else ()))
+    return {k: child_env[k] for k in keep if k in child_env}
+
+
+def shell_argv(command: str, policy: SandboxPolicy | None = None) -> list[str]:
+    """argv that runs ``command`` through the shell the sandboxed process will have.
+
+    Containers and bwrap are Linux userlands (``sh``); unsandboxed on Windows it is ``cmd``.
+    """
+    if IS_WINDOWS:
+        try:
+            if resolve_backend(policy or SandboxPolicy.from_env()) == "none":
+                return ["cmd", "/d", "/s", "/c", command]
+        except SandboxUnavailable:
+            pass
+    return ["sh", "-c", command]
 
 
 def _read_capped(path: str, limit: int) -> tuple[str, bool]:
@@ -573,17 +661,19 @@ def run_sandboxed(
                 scope = f"invariex-{uuid.uuid4().hex[:12]}.scope"
                 cg = [*cg[:-1], f"--unit={scope}", "--"]
             full = [*cg, *_bwrap_argv(policy, work, argv, child_env, sec_fd)]
-            popen_env: dict[str, str] | None = {"PATH": child_env["PATH"]}
+            popen_env: dict[str, str] | None = _host_env(child_env)
             if cg:
                 popen_env.update(cgroup_env())
             cwd = None
         elif backend in ("podman", "docker"):
             cname = f"invariex-{uuid.uuid4().hex[:12]}"
             full = _container_argv(policy, backend, work, argv, child_env, cname)
-            popen_env, cwd = {"PATH": child_env["PATH"]}, None
+            popen_env, cwd = _host_env(child_env), None
         else:
             full, popen_env, cwd = argv, child_env, work
             popen_env = {**child_env, "HOME": work}
+            if IS_WINDOWS:
+                popen_env["USERPROFILE"] = work
         timed_out = False
         try:
             proc = subprocess.Popen(
@@ -593,11 +683,13 @@ def run_sandboxed(
                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                 stdout=out_f,
                 stderr=err_f,
-                preexec_fn=_limits(policy),
                 pass_fds=pass_fds,
+                **_popen_platform_kwargs(policy),
             )
         except FileNotFoundError as e:
-            return SandboxResult(127, "", f"command not found: {e}", backend, argv=full)
+            # Windows' message does not name the program; say which one it was.
+            msg = f"command not found: {full[0]}: {e}"
+            return SandboxResult(127, "", msg, backend, argv=full)
         disk_limit = (
             dir_usage(work) + policy.max_work_mb * 1024 * 1024 if policy.max_work_mb > 0 else None
         )
@@ -622,10 +714,7 @@ def run_sandboxed(
                     continue
                 else:
                     timed_out = True
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    proc.kill()
+                _kill_tree(proc)
                 proc.wait()
                 cleanup_container = bool(cname)
                 break

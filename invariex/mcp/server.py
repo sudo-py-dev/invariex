@@ -16,7 +16,9 @@ Run it with ``invariex mcp`` or ``python -m invariex.mcp``.
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import sys
 from typing import Any, TextIO
 
@@ -120,24 +122,53 @@ def handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:
     return _error(msg_id, -32601, f"method not found: {method}")
 
 
+def _client_gone(e: OSError) -> bool:
+    """True when a write failed because the reading end of stdout was closed.
+
+    POSIX raises BrokenPipeError (EPIPE); Windows raises OSError EINVAL for a pipe
+    whose reader has gone. EINVAL means a disconnect only on Windows.
+    """
+    if isinstance(e, BrokenPipeError) or e.errno == errno.EPIPE:
+        return True
+    return os.name == "nt" and e.errno == errno.EINVAL
+
+
 def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None) -> None:
     """Read newline-delimited JSON-RPC from stdin, write responses to stdout."""
-    stdin = stdin or sys.stdin
-    stdout = stdout or sys.stdout
-    for line in stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            stdout.write(json.dumps(_error(None, -32700, "parse error")) + "\n")
-            stdout.flush()
-            continue
-        response = handle_message(msg)
-        if response is not None:
-            stdout.write(json.dumps(response) + "\n")
-            stdout.flush()
+    if stdin is None:
+        stdin = sys.stdin
+        # MCP is UTF-8; Windows consoles default to a legacy code page.
+        if hasattr(stdin, "reconfigure"):
+            stdin.reconfigure(encoding="utf-8")
+    if stdout is None:
+        stdout = sys.stdout
+        if hasattr(stdout, "reconfigure"):
+            stdout.reconfigure(encoding="utf-8", newline="\n")
+    try:
+        for line in stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                stdout.write(json.dumps(_error(None, -32700, "parse error")) + "\n")
+                stdout.flush()
+                continue
+            response = handle_message(msg)
+            if response is not None:
+                stdout.write(json.dumps(response) + "\n")
+                stdout.flush()
+    except OSError as e:
+        if not _client_gone(e):
+            raise
+        # The client hung up (normal at shutdown). Exit quietly: point stdout at
+        # devnull so the interpreter's final flush does not raise again.
+        if stdout is sys.stdout:
+            try:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            except (OSError, ValueError):
+                pass
 
 
 def main() -> int:

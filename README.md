@@ -13,7 +13,7 @@
   <a href="https://github.com/astral-sh/uv"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json" alt="uv"></a>
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
   <img src="https://img.shields.io/badge/MCP-ready-7c6cff" alt="MCP ready">
-  <img src="https://img.shields.io/badge/tests-264%20passing-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/tests-272%20passing-brightgreen" alt="Tests">
 </p>
 
 ---
@@ -143,6 +143,13 @@ available, invariex **refuses to execute** rather than falling back. To run anyw
 `INVARIEX_ALLOW_UNSANDBOXED=1`. Toolchains outside the system paths (e.g. `~/.cargo`)
 can be mounted read-only with `INVARIEX_SANDBOX_RO_BINDS`. Built-in specs are the only
 Python imported in-process; agent-written modules run in the sandbox.
+
+**Platforms.** invariex runs on Linux, macOS and Windows (CI covers all three).
+bubblewrap, its seccomp filter and the cgroup scope are Linux only. On macOS and
+Windows, use podman/docker (`INVARIEX_SANDBOX_IMAGE`) for isolation; with the
+`--allow-unsandboxed` opt-in you get the scrubbed environment, timeouts that kill
+the whole process tree, and (on macOS) rlimits, but no isolation. Reading code,
+the checker and the MCP server need no sandbox at all.
 
 Not covered: a kernel or bubblewrap escape, and a repro that needs the network (it
 will fail by design).
