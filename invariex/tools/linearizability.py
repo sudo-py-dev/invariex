@@ -103,4 +103,11 @@ class RunLinearizability(Tool):
             )
         else:
             msg = f"UNVALIDATED: {rep.get('error') or 'no histories checked'}"
+        cov = rep.get("coverage")
+        if cov and cov.get("total"):
+            msg += (
+                f" Coverage: {cov['covered']}/{cov['total']} ordered call pairs seen"
+                + (f" (not seen: {', '.join(cov['uncovered'][:4])})" if cov["uncovered"] else "")
+                + "."
+            )
         return ToolResult(True, msg, rep)

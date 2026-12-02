@@ -283,6 +283,65 @@ def check_history(
     return LinResult("linearizable", explored)
 
 
+class Coverage:
+    """Which ordered pairs of calls were seen, in which order, across recorded histories.
+
+    A pair ``(a, b)`` is covered when some history has a call to ``a`` that returned
+    before a call to ``b`` from another thread started. Both orders of a pair of ops must
+    be seen before a race between them can be ruled out by experiment. The universe is
+    every ordered pair of op names in the plans (or those ``conflicts(a, b)`` accepts),
+    so ``covered / total`` is a measure of how much of the order space the runs touched,
+    not a proof about it: same-name pairs and argument-dependent conflicts are lumped.
+    """
+
+    def __init__(
+        self, ops: Sequence[str] = (), conflicts: Callable[[str, str], bool] | None = None
+    ):
+        self.names: set[str] = set(ops)
+        self.conflicts = conflicts
+        self.seen: set[tuple[str, str]] = set()
+
+    def note_plans(self, plans: Sequence[Sequence[Sequence[Sequence[Any]]]]) -> None:
+        for plan in plans:
+            for thread in plan:
+                self.names.update(str(c[0]) for c in thread)
+
+    def universe(self) -> set[tuple[str, str]]:
+        ok = self.conflicts or (lambda a, b: True)
+        return {(a, b) for a in self.names for b in self.names if ok(a, b)}
+
+    def add(self, history: History) -> int:
+        """Add one history. Returns how many new ordered pairs it covered."""
+        done = [e for e in history if e.get("ret") is not None]
+        before = len(self.seen)
+        for x in done:
+            for y in history:
+                if x["thread"] != y["thread"] and x["ret"] < y["call"]:
+                    self.seen.add((str(x["op"]), str(y["op"])))
+        return len(self.seen) - before
+
+    def uncovered(self) -> list[tuple[str, str]]:
+        return sorted(self.universe() - self.seen)
+
+    def bias(self, rng: random.Random, delay: float = 0.002) -> dict[str, float]:
+        """Delays that push the next run toward an uncovered order: hold ``b`` back so
+        that ``a`` can finish first. Empty when everything reachable is covered."""
+        todo = [(a, b) for a, b in self.uncovered() if a != b]
+        if not todo:
+            return {}
+        _a, b = rng.choice(todo)
+        return {b: delay * (0.5 + rng.random())}
+
+    def report(self) -> dict[str, Any]:
+        uni = self.universe()
+        covered = len(self.seen & uni)
+        return {
+            "covered": covered,
+            "total": len(uni),
+            "uncovered": [f"{a} before {b}" for a, b in self.uncovered()][:20],
+        }
+
+
 def record(
     make: Callable[[], Any],
     apply: Callable[[Any, str, Any], Any],
@@ -291,6 +350,7 @@ def record(
     seed: int = 0,
     perturb: bool = True,
     timeout: float = 10.0,
+    bias: dict[str, float] | None = None,
 ) -> History:
     """Run ``plans`` (one list of ``[op, args]`` per thread) on one fresh object.
 
@@ -317,6 +377,8 @@ def record(
         for j, (op, args) in enumerate(plans[tid]):
             if perturb and delays[tid][j]:
                 time.sleep(0)
+            if bias and op in bias:
+                time.sleep(bias[op])  # coverage guidance: let the other call go first
             idx = offsets[tid] + j
             call = time.monotonic_ns()
             events[idx] = {"thread": tid, "op": op, "args": args, "call": call, "ret": None}
@@ -360,6 +422,7 @@ class LinReport:
     original_plan: list[Any] | None = None  # the plan that first failed
     minimal_plan: list[Any] | None = None  # smallest plan found that still fails
     shrink: dict[str, Any] = field(default_factory=dict)  # candidates, attempts, status, note
+    coverage: dict[str, Any] = field(default_factory=dict)  # Coverage.report()
 
     @property
     def bound(self) -> str:
@@ -380,6 +443,8 @@ class LinReport:
             "bound": self.bound,
             "error": self.error,
         }
+        if self.coverage:
+            out["coverage"] = self.coverage
         if self.status == "violation" and self.result is not None:
             out.update(_counterexample(self))
             if self.original_plan is not None:
@@ -651,7 +716,11 @@ def hunt(
     if len(recorded) != len(plans):
         rep.status, rep.error = "unvalidated", "expected one history per plan"
         return rep
+    cov = Coverage()
+    cov.note_plans(plans)
     for i, h in enumerate(recorded):
+        cov.add(h)
+        rep.coverage = cov.report()
         try:
             r = check_history(h, spec, max_states)
         except Exception as e:
@@ -676,12 +745,33 @@ def hunt(
 
 
 def record_all(
-    make: Callable[[], Any], apply: Callable[[Any, str, Any], Any], seed: int = 0, **kw: Any
+    make: Callable[[], Any],
+    apply: Callable[[Any, str, Any], Any],
+    seed: int = 0,
+    guided: bool = True,
+    **kw: Any,
 ) -> Callable[[list[Any]], list[History]]:
-    """A ``histories`` callback for :func:`hunt` that records each plan in-process."""
+    """A ``histories`` callback for :func:`hunt` that records each plan in-process.
+
+    With ``guided`` the first batch is recorded coverage-guided: after each history the
+    :class:`Coverage` of ordered call pairs is updated and the next run is delayed toward
+    an order not seen yet. Later batches (shrinking) record plainly.
+    """
+    state = {"first": True}
+    rng = random.Random(seed ^ 0x5EED)
 
     def run(plans: list[Any]) -> list[History]:
-        return [record(make, apply, p, seed=seed + i, **kw) for i, p in enumerate(plans)]
+        if not (guided and state["first"]):
+            return [record(make, apply, p, seed=seed + i, **kw) for i, p in enumerate(plans)]
+        state["first"] = False
+        cov = Coverage()
+        cov.note_plans(plans)
+        out: list[History] = []
+        for i, p in enumerate(plans):
+            h = record(make, apply, p, seed=seed + i, bias=cov.bias(rng), **kw)
+            cov.add(h)
+            out.append(h)
+        return out
 
     return run
 
