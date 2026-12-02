@@ -97,7 +97,7 @@ def _tool_list_specs(_: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
-    from ..checker import check
+    from ..checker import check, format_schedule
     from ..specs import load_model
 
     spec = args.get("spec")
@@ -115,7 +115,7 @@ def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
                 "the search did not finish, so this is not a clean result."
             )
         return _text(f"OK: no invariant violation in {res.explored} states ({res.bound}).")
-    steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in res.trace)
+    steps = format_schedule(res.trace)
     return _text(f"COUNTEREXAMPLE ({res.violated}) within {res.bound}\n  schedule: {steps}")
 
 

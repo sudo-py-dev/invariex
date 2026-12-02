@@ -109,7 +109,7 @@ class RunCheck(Tool):
     def run(self, spec_module: str, max_threads: int | None = None) -> ToolResult:
         import importlib
 
-        from ..checker import ConcurrencyModel, check
+        from ..checker import ConcurrencyModel, check, format_schedule
 
         try:
             mod = importlib.import_module(spec_module)
@@ -131,7 +131,7 @@ class RunCheck(Tool):
                     "exhausted": result.exhausted,
                 },
             )
-        steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in result.trace)
+        steps = format_schedule(result.trace)
         return ToolResult(
             True,  # the tool ran fine; the *model* has a counterexample
             f"COUNTEREXAMPLE ({result.violated}) within {result.bound}:\n{steps}",
