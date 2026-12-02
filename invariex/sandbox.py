@@ -29,6 +29,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,6 +83,10 @@ class SandboxPolicy:
     image: str = ""  # container image for podman/docker (must contain the runner)
     extra_ro_binds: tuple[str, ...] = ()  # read-only mounts, e.g. a toolchain under $HOME
     seccomp: bool = True  # bwrap: deny io_uring/bpf/mount/ptrace/... (see invariex.seccomp)
+    tmpfs_mb: int = 256  # size of the private /tmp (bwrap >= 0.9 --size; cgroup covers older)
+    max_work_mb: int = 2048  # growth allowed in the work dir before the run is killed
+    tasks_max: int = 512  # cgroup task limit (fork bombs)
+    cgroup: str = "auto"  # auto | off | require: systemd-run --user --scope memory/tasks limits
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> SandboxPolicy:
@@ -96,6 +101,9 @@ class SandboxPolicy:
             extra_ro_binds=binds,
             seccomp=env.get("INVARIEX_SANDBOX_SECCOMP", "1").strip().lower()
             not in {"0", "false", "no", "off"},
+            tmpfs_mb=int(env.get("INVARIEX_SANDBOX_TMPFS_MB", "256")),
+            max_work_mb=int(env.get("INVARIEX_SANDBOX_MAX_WORK_MB", "2048")),
+            cgroup=env.get("INVARIEX_SANDBOX_CGROUP", "auto").strip().lower() or "auto",
         )
 
 
@@ -108,6 +116,7 @@ class SandboxResult:
     timed_out: bool = False
     truncated: bool = False
     argv: list[str] = field(default_factory=list)
+    disk_exceeded: bool = False  # killed for writing more than policy.max_work_mb
 
     @property
     def output(self) -> str:
@@ -303,6 +312,8 @@ def _bwrap_argv(
     for k, v in env.items():
         cmd += ["--setenv", k, v]
     # tmpfs first: a toolchain mounted under /tmp (e.g. a venv) must not be hidden by it.
+    if policy.tmpfs_mb > 0 and _bwrap_supports_size():
+        cmd += ["--size", str(policy.tmpfs_mb * 1024 * 1024)]
     cmd += ["--tmpfs", "/tmp", "--dir", "/tmp/home"]
     mounted: list[str] = []
     for p in (*_SYSTEM_RO, *_python_prefixes(), *policy.extra_ro_binds):
@@ -336,7 +347,7 @@ def _container_argv(
     cmd = [
         backend, "run", "--rm", "-i", "--network", "none", "--read-only",
         "--pull", "never", "--ipc", "private",
-        "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m", "--cap-drop", "ALL",
+        "--tmpfs", f"/tmp:rw,nosuid,nodev,size={policy.tmpfs_mb}m", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges", "--pids-limit", "512",
         "--memory", f"{policy.memory_mb}m", "--memory-swap", f"{policy.memory_mb}m",
         "-v", f"{work}:{WORKDIR_IN_SANDBOX}:rw", "-w", WORKDIR_IN_SANDBOX,
@@ -360,6 +371,103 @@ def _kill_container(backend: str, name: str) -> None:
         subprocess.run([backend, "rm", "-f", name], capture_output=True, timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired):
         pass
+
+
+# ---- resource limits: cgroup wrapper, tmpfs size, work-dir disk budget -------
+
+_CG_ENV = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+_CG_CACHE: dict[tuple[int, int, int], list[str] | None] = {}
+_BWRAP_SIZE: list[bool] = []
+
+
+def _bwrap_supports_size() -> bool:
+    """``bwrap --size`` (sized tmpfs) arrived in 0.9.0."""
+    if not _BWRAP_SIZE:
+        try:
+            out = subprocess.run(["bwrap", "--help"], capture_output=True, text=True, timeout=10)
+            _BWRAP_SIZE.append("--size" in (out.stdout + out.stderr))
+        except (OSError, subprocess.TimeoutExpired):
+            _BWRAP_SIZE.append(False)
+    return _BWRAP_SIZE[0]
+
+
+def cgroup_env() -> dict[str, str]:
+    """The session-bus variables systemd-run needs. Only the wrapper gets them: bwrap
+    ``--clearenv`` keeps them out of the sandboxed code."""
+    return {k: os.environ[k] for k in _CG_ENV if k in os.environ}
+
+
+def _cgroup_prefix(policy: SandboxPolicy) -> list[str]:
+    """``systemd-run --user --scope`` with memory/tasks limits, or ``[]`` when off.
+
+    The scope bounds what ``RLIMIT_AS`` cannot: tmpfs pages (charged to the memory
+    cgroup of the writer), the sum over all processes, and the number of tasks. In
+    ``auto`` mode a host without a user systemd bus runs without it; ``require`` refuses.
+    """
+    if policy.cgroup == "off":
+        return []
+    mem = policy.memory_mb + policy.tmpfs_mb
+    key = (mem, policy.tasks_max, 0)
+    if key not in _CG_CACHE:
+        prefix = [
+            "systemd-run", "--user", "--scope", "--quiet", "--collect",
+            "-p", f"MemoryMax={mem}M", "-p", "MemorySwapMax=0",
+            "-p", f"TasksMax={policy.tasks_max}", "--",
+        ]  # fmt: skip
+        ok = False
+        if shutil.which("systemd-run"):
+            # Probe the real thing, including that an extra fd (the seccomp program)
+            # survives the wrapper: bwrap would otherwise fail on a closed fd.
+            r, w = os.pipe()
+            try:
+                proc = subprocess.run(
+                    [*prefix, "sh", "-c", f"test -e /proc/self/fd/{r}"],
+                    capture_output=True,
+                    timeout=15,
+                    check=False,
+                    env={"PATH": os.environ.get("PATH", ""), **cgroup_env()},
+                    pass_fds=(r,),
+                )
+                ok = proc.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
+            finally:
+                os.close(r)
+                os.close(w)
+        _CG_CACHE[key] = prefix if ok else None
+    prefix = _CG_CACHE[key]
+    if prefix is None:
+        if policy.cgroup == "require":
+            raise SandboxUnavailable(
+                "INVARIEX_SANDBOX_CGROUP=require but no usable `systemd-run --user --scope`"
+            )
+        return []
+    return list(prefix)
+
+
+def dir_usage(path: str, limit: int | None = None) -> int:
+    """Bytes of disk used under ``path`` (allocated blocks, symlinks not followed).
+
+    Stops early once ``limit`` is passed, so a huge tree is not walked to the end.
+    """
+    total = 0
+    stack = [path]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    total += st.st_blocks * 512
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    if limit is not None and total > limit:
+                        return total
+        except OSError:
+            continue
+    return total
 
 
 def _limits(policy: SandboxPolicy):
@@ -418,8 +526,11 @@ def run_sandboxed(
         if backend == "bwrap":
             sec_fd = _seccomp_fd(policy)
             pass_fds = (sec_fd,) if sec_fd is not None else ()
-            full = _bwrap_argv(policy, work, argv, child_env, sec_fd)
+            cg = _cgroup_prefix(policy)
+            full = [*cg, *_bwrap_argv(policy, work, argv, child_env, sec_fd)]
             popen_env: dict[str, str] | None = {"PATH": child_env["PATH"]}
+            if cg:
+                popen_env.update(cgroup_env())
             cwd = None
         elif backend in ("podman", "docker"):
             cname = f"invariex-{uuid.uuid4().hex[:12]}"
@@ -442,28 +553,50 @@ def run_sandboxed(
             )
         except FileNotFoundError as e:
             return SandboxResult(127, "", f"command not found: {e}", backend, argv=full)
-        try:
-            proc.communicate(stdin.encode() if stdin is not None else None, timeout=policy.timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
+        disk_limit = (
+            dir_usage(work) + policy.max_work_mb * 1024 * 1024 if policy.max_work_mb > 0 else None
+        )
+        disk_exceeded = False
+        next_disk_check = time.monotonic() + 1.0
+        deadline = time.monotonic() + policy.timeout
+        first_input = stdin.encode() if stdin is not None else None
+        while True:
+            remaining = deadline - time.monotonic()
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                proc.kill()
-            proc.wait()
-            cleanup_container = bool(cname)
+                proc.communicate(first_input, timeout=max(0.05, min(0.5, remaining)))
+                break
+            except subprocess.TimeoutExpired:
+                first_input = None
+                over = False
+                if disk_limit is not None and time.monotonic() >= next_disk_check:
+                    over = dir_usage(work, disk_limit) > disk_limit
+                    next_disk_check = time.monotonic() + 1.0
+                if over:
+                    disk_exceeded = True
+                elif remaining > 0:
+                    continue
+                else:
+                    timed_out = True
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    proc.kill()
+                proc.wait()
+                cleanup_container = bool(cname)
+                break
         out_f.close()
         err_f.close()
         stdout, t1 = _read_capped(out_f.name, policy.max_output)
         stderr, t2 = _read_capped(err_f.name, policy.max_output)
         return SandboxResult(
-            proc.returncode if not timed_out else 124,
+            124 if timed_out else (125 if disk_exceeded else proc.returncode),
             stdout,
             stderr,
             backend,
             timed_out=timed_out,
             truncated=t1 or t2,
             argv=full,
+            disk_exceeded=disk_exceeded,
         )
     finally:
         if sec_fd is not None:
