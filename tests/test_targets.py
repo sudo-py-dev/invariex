@@ -1,0 +1,78 @@
+"""Target and intent extraction."""
+
+from __future__ import annotations
+
+from invariex.cli import main
+from invariex.targets import find_targets, format_targets
+from invariex.tools import registry
+
+LEASE = """\
+// The lease must be revoked before a new leader takes over.
+// Invariant: at most one holder per epoch.
+fn renew(&self) {
+    if self.leader.is_none() {
+        let g = self.state.lock().unwrap();
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        retry_with_backoff(|| self.fsync());
+    }
+}
+"""
+
+
+def _repo(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lease.rs").write_text(LEASE)
+    (tmp_path / "src" / "util.rs").write_text("pub fn add(a: i32, b: i32) -> i32 { a + b }\n")
+    (tmp_path / "src" / "chat.rs").write_text("tx.send(1); tx.send(2); rx.recv();\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_lease.rs").write_text(
+        "fn test_lease_never_double_held() { let m = Mutex::new(0); }\n"
+    )
+    (tmp_path / "docs.md").write_text("The lease module guarantees exactly once renewal.\n")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "x.js").write_text("Mutex Mutex Mutex lock( lock(\n")
+    return tmp_path
+
+
+def test_ranks_risky_file_first_with_file_line(tmp_path):
+    found = find_targets(str(_repo(tmp_path)))
+    assert found[0].path == "src/lease.rs"
+    assert {"lock", "atomic", "durability"} <= set(found[0].signals)
+    assert any(h.line == 5 and h.kind == "lock" for h in found[0].hits)
+    assert "src/util.rs" not in [t.path for t in found]
+    assert all("node_modules" not in t.path for t in found)
+
+
+def test_extracts_stated_intent_from_comments_and_docs(tmp_path):
+    t = find_targets(str(_repo(tmp_path)))[0]
+    texts = " | ".join(h.text for h in t.intents)
+    assert "must be revoked" in texts and "at most one holder" in texts
+    assert any(h.kind.startswith("from docs.md") and "exactly once" in h.text for h in t.intents)
+
+
+def test_tests_are_not_targets_but_inform_intent(tmp_path):
+    found = find_targets(str(_repo(tmp_path)))
+    assert all(not t.is_test for t in found)
+    with_tests = find_targets(str(tmp_path), include_tests=True)
+    assert any(t.is_test for t in with_tests)
+
+
+def test_repeated_primitive_does_not_dominate(tmp_path):
+    found = find_targets(str(_repo(tmp_path)))
+    assert found[0].score > next(t for t in found if t.path == "src/chat.rs").score
+
+
+def test_tool_fences_output_and_returns_structured_data(tmp_path):
+    res = registry["find_targets"](str(_repo(tmp_path))).run(limit=3)
+    assert res.ok and "untrusted_repo_content" in res.content
+    assert res.data["targets"][0]["locations"][0].startswith("src/lease.rs:")
+
+
+def test_cli_targets(tmp_path, capsys):
+    assert main(["targets", str(_repo(tmp_path)), "--limit", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "src/lease.rs" in out and "score=" in out
+
+
+def test_empty_repo(tmp_path):
+    assert format_targets(find_targets(str(tmp_path))) == "(no concurrency-relevant code found)"
