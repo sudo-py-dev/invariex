@@ -163,6 +163,8 @@ class Job:
     findings: list[Finding] = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
     status: str = "created"  # created | running | done | failed
+    # Instruction-like or hidden text found in the repo, for the report (see untrusted.py).
+    warnings: list[dict] = field(default_factory=list)
 
     def budget_left(self) -> int:
         return max(0, self.budget_calls - self.calls_used)

@@ -56,6 +56,7 @@ class InvestigationResult:
     leads: list[Lead] = field(default_factory=list)
     revisions: list[dict[str, Any]] = field(default_factory=list)
     transcript: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[dict[str, Any]] = field(default_factory=list)  # injection attempts seen
 
     def all_leads(self) -> list[Lead]:
         if self.leads:
@@ -85,6 +86,7 @@ class Collector:
         self._validation: dict[str, Any] | None = None
         self._last_test_path = ""
         self._seen: set[tuple] = set()
+        self.warnings: list[dict[str, Any]] = []
 
     @property
     def current(self) -> Lead | None:
@@ -106,6 +108,9 @@ class Collector:
     def observe(self, tool: str, tool_input: dict[str, Any], ok: bool, data: dict | None) -> None:
         """Fold one tool result into the state."""
         data = data or {}
+        for w in data.get("injection") or []:
+            if w not in self.warnings and len(self.warnings) < 50:
+                self.warnings.append(w)
         if data.get("ok") is False and "trace" in data:
             sig = _signature(data)
             if sig not in self._seen and len(self.leads) < self.max_leads:
@@ -133,6 +138,7 @@ class Collector:
             leads=list(self.leads),
             revisions=list(self.revisions),
             transcript=self.transcript,
+            warnings=list(self.warnings),
         )
 
 
