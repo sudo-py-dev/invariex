@@ -260,6 +260,12 @@ class Orchestrator:
             lead.parent.mkdir(parents=True, exist_ok=True)
             lead.write_text(json.dumps(trace, indent=2), encoding="utf-8")
             cand.lead_trace_path = str(lead)
+        replay = cand.counterexample.get("replay") if cand.counterexample else None
+        if replay:
+            rp = safe_state_subdir(job.repo_path, "leads") / f"{cand.id}.replay.json"
+            rp.parent.mkdir(parents=True, exist_ok=True)
+            rp.write_text(json.dumps(replay, indent=2, default=repr), encoding="utf-8")
+            cand.lead_replay_path = str(rp)
         if repro is None or not repro.command.strip():
             cand.proof_note = "no reproduction test: model counterexample only"
             return (False, None, None)

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from ..replay import build_replay
+
 
 @dataclass
 class ReproSpec:
@@ -118,6 +120,9 @@ class Collector:
             sig = _signature(data)
             if sig not in self._seen and len(self.leads) < self.max_leads:
                 self._seen.add(sig)
+                replay = build_replay(tool, tool_input, data)
+                if replay is not None:
+                    data = {**data, "replay": replay}
                 self.leads.append(Lead(data, validation=self._validation))
         if tool == "run_differential" and data:
             self._validation = data

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..harness import SUPPORTED, render
+from ..replay import render_replay
 from .base import Tool, ToolResult, register
 
 
@@ -14,7 +15,10 @@ class ScaffoldRepro(Tool):
         "for python / javascript / go that forces the model's interleaving, or a Shuttle / Loom "
         "test for Rust. Returns the source, the suggested path and the run command. You must "
         "still replace every TODO with real calls and an assertion, then write it with "
-        "write_test. An unfinished scaffold is rejected by the prove-it gate."
+        "write_test. An unfinished scaffold is rejected by the prove-it gate. Pass `replay` (the "
+        "record on a lead from run_simulation, run_crash_points or run_linearizability) to get a "
+        "FINISHED test instead: exact for simulation seeds and crash states, bounded retries for "
+        "linearizability (it says so)."
     )
     input_schema = {
         "type": "object",
@@ -26,13 +30,32 @@ class ScaffoldRepro(Tool):
                 "items": {"type": "object"},
                 "description": "The counterexample trace from run_check ([{thread, op, kind}]).",
             },
+            "replay": {
+                "type": "object",
+                "description": (
+                    "The `replay` record of a lead from run_simulation, run_crash_points or "
+                    "run_linearizability. Renders a finished test that reruns that exact lead "
+                    "(seed, crash state or saved plan); language and trace are not needed."
+                ),
+            },
         },
-        "required": ["language", "name", "trace"],
+        "required": ["name"],
     }
 
-    def run(self, language: str, name: str, trace: list) -> ToolResult:
+    def run(
+        self,
+        name: str,
+        language: str = "",
+        trace: list | None = None,
+        replay: dict | None = None,
+    ) -> ToolResult:
         try:
-            sc = render(language, name, trace)
+            if replay:
+                sc = render_replay(replay, name)
+            elif language and trace is not None:
+                sc = render(language, name, trace)
+            else:
+                return ToolResult(False, "give either `replay`, or `language` and `trace`")
         except ValueError as e:
             return ToolResult(False, str(e))
         msg = f"Suggested path: {sc.path}\nRun with: {sc.command}\nNote: {sc.notes}\n\n{sc.source}"
