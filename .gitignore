@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# venvs
+.venv/
+venv/
+env/
+
+# invariex runtime state and output
+.invariex/
+
+# OS
+.DS_Store

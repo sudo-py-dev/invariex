@@ -1,0 +1,45 @@
+"""Example concurrency models (a runnable seed corpus).
+
+Each module exposes `MODEL: ConcurrencyModel`. In a real scan the agent writes
+these (as Lean, lowered from the code); here they double as a corpus the
+dependency-free checker can run directly, and as the fixtures for the test
+suite and the MCP demo.
+"""
+
+from __future__ import annotations
+
+import importlib
+import pkgutil
+
+from ..checker import ConcurrencyModel
+
+# Short name -> fully-qualified module path.
+BUILTIN_SPECS: dict[str, str] = {
+    "lost_update": "invariex.specs.lost_update",
+    "lease_double_charge": "invariex.specs.lease_double_charge",
+    "toctou": "invariex.specs.toctou",
+    "bank_overdraft": "invariex.specs.bank_overdraft",
+}
+
+
+def list_specs() -> list[str]:
+    """All built-in spec module paths, discovered on disk (stable order)."""
+    found: list[str] = []
+    for mod in pkgutil.iter_modules(__path__):
+        if mod.ispkg or mod.name.startswith("_"):
+            continue
+        full = f"{__name__}.{mod.name}"
+        m = importlib.import_module(full)
+        if isinstance(getattr(m, "MODEL", None), ConcurrencyModel):
+            found.append(full)
+    return sorted(found)
+
+
+def load_model(spec: str) -> ConcurrencyModel:
+    """Load a ConcurrencyModel by short name or by full module path."""
+    module_path = BUILTIN_SPECS.get(spec, spec)
+    module = importlib.import_module(module_path)
+    model = getattr(module, "MODEL", None)
+    if not isinstance(model, ConcurrencyModel):
+        raise ValueError(f"{module_path} does not define a ConcurrencyModel `MODEL`")
+    return model
