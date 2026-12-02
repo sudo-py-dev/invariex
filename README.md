@@ -131,7 +131,7 @@ uv run pytest
 
 1. **Intent** — write the code's intended behavior as a state-machine model with invariants.
 2. **Validate the model** — `run_differential` runs the model and the real code side by side on seeded random + boundary inputs (Python callable, or any language via a JSON-list stdin/stdout command) and reports every disagreement. Findings state `validated`, `mismatch` or `unvalidated`; a zero-mismatch run is evidence on the sampled inputs, not a proof.
-3. **Check** — bounded model checking: exhaustively explore every interleaving *up to a size limit*; return the first invariant violation as a trace.
+3. **Check** — bounded model checking: depth-first search over (thread positions, state), visiting each distinct point once, *up to a size limit*; returns the first invariant violation as a trace. If the state budget runs out first the result is `INCONCLUSIVE` (`exhausted=False`), never a clean pass.
 4. **Triage** — a counterexample is a *lead*, not a bug (misread → revise the model; real → candidate).
 5. **Prove** — write a deterministic test that reproduces it. No test, no finding: the orchestrator re-runs the reproduction command itself (3 runs by default, `INVARIEX_REPRO_RUNS`) and accepts it only if it fails identically every time on the unmodified code. A model-only counterexample is listed as an unproven lead, never a finding.
 6. **Fix** — propose a minimal patch, then re-run the check and the test.
