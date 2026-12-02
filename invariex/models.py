@@ -77,6 +77,7 @@ class Candidate:
     description: str = ""
     counterexample: dict[str, Any] = field(default_factory=dict)  # trace from checker
     model_revisions: int = 0
+    revision_log: list[dict[str, Any]] = field(default_factory=list)  # why the model changed
     proven: bool = False  # a failing test reproduces it
     repro_test_path: str | None = None
     patch_path: str | None = None
@@ -123,6 +124,7 @@ class Finding:
     repro_runs: int = 0
     model_validation: dict[str, Any] = field(default_factory=dict)
     fix_verification: dict[str, Any] = field(default_factory=dict)
+    model_revisions: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -140,6 +142,7 @@ class Finding:
             "repro_runs": self.repro_runs,
             "model_validation": self.model_validation,
             "fix_verification": self.fix_verification,
+            "model_revisions": self.model_revisions,
         }
 
 
