@@ -114,6 +114,35 @@ def test_serve_stdio_parse_error():
     assert resp["error"]["code"] == -32700
 
 
+def test_stdio_recovers_after_invalid_messages():
+    requests = [
+        [],
+        {"id": 1, "method": "initialize", "params": "invalid"},
+        {"id": 2, "method": "ping"},
+    ]
+    out = io.StringIO()
+    serve_stdio(stdin=io.StringIO("\n".join(map(json.dumps, requests))), stdout=out)
+    invalid_request, invalid_params, ping = map(json.loads, out.getvalue().splitlines())
+    assert invalid_request["error"]["code"] == -32600
+    assert invalid_params["error"]["code"] == -32602
+    assert ping["result"] == {}
+
+
+def test_metadata_mode_exposes_only_catalogs():
+    def request(method, **params):
+        return handle_message({"id": 1, "method": method, "params": params}, metadata_only=True)
+
+    assert set(request("initialize")["result"]["capabilities"]) == {"tools"}
+    assert {tool["name"] for tool in request("tools/list")["result"]["tools"]} == {
+        "invariex_list_specs",
+        "invariex_languages",
+    }
+    assert not request("tools/call", name="invariex_list_specs")["result"]["isError"]
+    assert "error" in request("tools/call", name="invariex_languages", arguments={"detect": "."})
+    assert "error" in request("tools/call", name="invariex_scan")
+    assert "error" in request("prompts/get", name="hunt")
+
+
 # ---- host-driven sessions (no API key: the MCP client's model is the agent) ----
 
 
