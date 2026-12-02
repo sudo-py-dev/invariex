@@ -5,8 +5,8 @@ A history is a list of transactions in commit order. Each transaction is
 ``value`` is what was read (None for the initial, unwritten state) or what was written.
 
 Assumptions (stated in every result): the list order is the commit order, so it gives
-each key's version order; every value written to a key is distinct (use the writer's
-id); a read returns a value some transaction wrote, or None for the initial state.
+each key's version order unless ``version_order`` ({key: [values oldest first]}) is
+given; every value written to a key is distinct (use the writer's id); a read returns a value some transaction wrote, or None for the initial state.
 
 Dependency edges, for each key: ``ww`` from a version's writer to the next version's
 writer, ``wr`` from a version's writer to a reader of it, ``rw`` (anti-dependency) from a
@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +58,9 @@ def _norm(history: list[dict]) -> list[dict]:
     return out
 
 
-def build_graph(history: list[dict]) -> tuple[dict[tuple[str, str], list[dict]], list[dict]]:
+def build_graph(
+    history: list[dict], version_order: dict[str, list] | None = None
+) -> tuple[dict[tuple[str, str], list[dict]], list[dict]]:
     """Edges ``{(a, b): [{"type", "key"}...]}`` and G1a/validity problems."""
     txns = _norm(history)
     committed = [t for t in txns if t["committed"]]
@@ -76,6 +79,11 @@ def build_graph(history: list[dict]) -> tuple[dict[tuple[str, str], list[dict]],
                 versions[key].append((val, t["id"]))
             else:
                 aborted_w[(key, val)] = t["id"]
+    for key, order in (version_order or {}).items():
+        by_val = dict(versions.get(key, []))
+        if sorted(map(repr, order)) != sorted(map(repr, by_val)):
+            raise ValueError(f"version_order for {key!r} must list each committed write once")
+        versions[key] = [(v, by_val[v]) for v in order]
     pos = {k: {v: i for i, (v, _) in enumerate(vs)} for k, vs in versions.items()}
     edges: dict[tuple[str, str], list[dict]] = defaultdict(list)
 
@@ -84,7 +92,7 @@ def build_graph(history: list[dict]) -> tuple[dict[tuple[str, str], list[dict]],
             edges[(a, b)].append({"type": typ, "key": key})
 
     for key, vs in versions.items():
-        for (_, a), (_, b) in zip(vs, vs[1:]):
+        for (_, a), (_, b) in pairwise(vs):
             add(a, b, "ww", key)
     for t in committed:
         for kind, key, val in t["ops"]:
@@ -92,9 +100,13 @@ def build_graph(history: list[dict]) -> tuple[dict[tuple[str, str], list[dict]],
                 continue
             if val is not None and (key, val) in aborted_w:
                 problems.append(
-                    {"anomaly": "G1a", "txns": [aborted_w[(key, val)], t["id"]], "key": key,
-                     "detail": f"{t['id']} read {val!r} on {key}, written by aborted "
-                     f"{aborted_w[(key, val)]}"}
+                    {
+                        "anomaly": "G1a",
+                        "txns": [aborted_w[(key, val)], t["id"]],
+                        "key": key,
+                        "detail": f"{t['id']} read {val!r} on {key}, written by aborted "
+                        f"{aborted_w[(key, val)]}",
+                    }
                 )
                 continue
             if val is not None and (key, val) not in writer:
@@ -139,13 +151,13 @@ def _label(edges, a: str, b: str, types: set[str]) -> dict:
 
 
 def _cycle_edges(edges, cyc: list[str], types: set[str]) -> list[dict]:
-    return [_label(edges, a, b, types) for a, b in zip(cyc, cyc[1:] + cyc[:1])]
+    return [_label(edges, a, b, types) for a, b in zip(cyc, cyc[1:] + cyc[:1], strict=True)]
 
 
-def find_anomalies(history: list[dict]) -> dict:
+def find_anomalies(history: list[dict], version_order: dict[str, list] | None = None) -> dict:
     """Classify the anomalies in ``history``. Returns a counterexample-shaped report."""
     txns = _norm(history)
-    edges, problems = build_graph(history)
+    edges, problems = build_graph(history, version_order)
     found: list[dict] = list(problems)
     ww, wrww = {"ww"}, {"ww", "wr"}
     ids = [t["id"] for t in txns if t["committed"]]
@@ -215,9 +227,13 @@ def _lost_updates(txns: list[dict]) -> list[dict]:
         ids = sorted(set(ids))
         if len(ids) >= 2:
             out.append(
-                {"anomaly": "lost_update", "txns": ids, "key": key,
-                 "detail": f"{', '.join(ids)} all read {key}={val!r} and each wrote {key}, so "
-                 "all but one write was based on a stale read"}
+                {
+                    "anomaly": "lost_update",
+                    "txns": ids,
+                    "key": key,
+                    "detail": f"{', '.join(ids)} all read {key}={val!r} and each wrote {key}, so "
+                    "all but one write was based on a stale read",
+                }
             )
     return out
 
@@ -233,8 +249,9 @@ def _report(txns: list[dict], found: list[dict]) -> dict:
     first = found[0]
     trace = []
     for e in first.get("edges", []):
-        trace.append({"thread": e["from"], "op": f"{e['type']} on {e['key']} -> {e['to']}",
-                      "kind": "edge"})
+        trace.append(
+            {"thread": e["from"], "op": f"{e['type']} on {e['key']} -> {e['to']}", "kind": "edge"}
+        )
     return {
         "ok": False,
         "verdict": "anomaly",
