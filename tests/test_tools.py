@@ -3,7 +3,7 @@ from invariex.tools.lean import LeanBuild, RunCheck
 from invariex.tools.repro import RunTest
 
 
-def test_registry_has_all_eight_tools():
+def test_registry_has_all_tools():
     assert set(registry) == {
         "read_file",
         "grep",
@@ -11,6 +11,7 @@ def test_registry_has_all_eight_tools():
         "write_lean",
         "lean_build",
         "run_check",
+        "run_differential",
         "write_test",
         "run_test",
         "write_patch",

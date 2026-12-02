@@ -130,10 +130,11 @@ uv run pytest
 **How it works**
 
 1. **Intent** — write the code's intended behavior as a state-machine model with invariants.
-2. **Check** — bounded model checking: exhaustively explore every interleaving *up to a size limit*; return the first invariant violation as a trace.
-3. **Triage** — a counterexample is a *lead*, not a bug (misread → revise the model; real → candidate).
-4. **Prove** — write a deterministic test that reproduces it. No test, no finding: the orchestrator re-runs the reproduction command itself (3 runs by default, `INVARIEX_REPRO_RUNS`) and accepts it only if it fails identically every time on the unmodified code. A model-only counterexample is listed as an unproven lead, never a finding.
-5. **Fix** — propose a minimal patch, then re-run the check and the test.
+2. **Validate the model** — `run_differential` runs the model and the real code side by side on seeded random + boundary inputs (Python callable, or any language via a JSON-list stdin/stdout command) and reports every disagreement. Findings state `validated`, `mismatch` or `unvalidated`; a zero-mismatch run is evidence on the sampled inputs, not a proof.
+3. **Check** — bounded model checking: exhaustively explore every interleaving *up to a size limit*; return the first invariant violation as a trace.
+4. **Triage** — a counterexample is a *lead*, not a bug (misread → revise the model; real → candidate).
+5. **Prove** — write a deterministic test that reproduces it. No test, no finding: the orchestrator re-runs the reproduction command itself (3 runs by default, `INVARIEX_REPRO_RUNS`) and accepts it only if it fails identically every time on the unmodified code. A model-only counterexample is listed as an unproven lead, never a finding.
+6. **Fix** — propose a minimal patch, then re-run the check and the test.
 
 **Project layout**
 
@@ -144,6 +145,7 @@ invariex/
   serialize.py     domain <-> JSON wire format
   store.py         resumable job store on libSQL / Turso
   checker.py       dependency-free bounded interleaving enumerator
+  differential.py  model-vs-code differential testing (seeded, Python or any-language)
   orchestrator.py  drives the loop; owns the job record
   agent/           tool-use agent: base protocol, LLM loop, offline agent
   tools/           read_file, grep, write_lean, lean_build, run_check,
