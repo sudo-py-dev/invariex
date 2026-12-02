@@ -258,3 +258,35 @@ def test_session_start_refuses_outside_roots(tmp_path, monkeypatch):
     other.mkdir()
     out = dispatch("invariex_session_start", {"repo": str(other)})
     assert out["isError"] is True
+
+
+def test_session_refuses_to_run_client_code_without_a_sandbox(tmp_path, monkeypatch):
+    repo = _session_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("INVARIEX_SANDBOX", "none")
+    monkeypatch.delenv("INVARIEX_ALLOW_UNSANDBOXED", raising=False)
+    marker = tmp_path / "ran"
+    start = dispatch("invariex_session_start", {"repo": str(repo)})
+    assert "UNAVAILABLE" in start["content"][0]["text"]
+    sid = _sid(start)
+    evil = f"open({str(marker)!r}, 'w')\ndef model(x): return x\n"
+    assert not dispatch(
+        "invariex_write_file", {"session": sid, "path": "evil.py", "content": evil}
+    )["isError"]
+    for name, args in [
+        ("invariex_run_test", {"command": "python evil.py"}),
+        ("invariex_run_check", {"spec_module": "evil"}),
+        ("invariex_check_model_sanity", {"spec_module": "evil"}),
+        ("invariex_run_differential", {"module": "evil"}),
+    ]:
+        out = dispatch(name, {"session": sid, **args})
+        assert out["isError"] and "refus" in out["content"][0]["text"], (name, out)
+    fin = dispatch("invariex_session_finish", {"session": sid})
+    assert "proven findings: 0" in fin["content"][0]["text"]
+    assert not marker.exists()
+
+
+def test_session_start_warns_loudly_when_unsandboxed_opt_in(tmp_path, monkeypatch):
+    repo = _session_env(tmp_path, monkeypatch)  # conftest opts in to unsandboxed
+    out = dispatch("invariex_session_start", {"repo": str(repo)})
+    assert "no network or filesystem isolation" in out["content"][0]["text"]
+    dispatch("invariex_session_finish", {"session": _sid(out)})

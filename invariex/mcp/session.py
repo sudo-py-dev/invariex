@@ -196,7 +196,14 @@ def start(args: dict[str, Any]) -> dict[str, Any]:
         _SESSIONS[sess.id] = sess
 
     try:
-        sandbox = f"sandbox: {ensure_available(settings.sandbox)}"
+        backend = ensure_available(settings.sandbox)
+        sandbox = f"sandbox: {backend}"
+        if backend == "none":
+            sandbox = (
+                "sandbox: NONE (INVARIEX_ALLOW_UNSANDBOXED opt-in). Tests, models and "
+                "patches you write will run on this machine with no network or "
+                "filesystem isolation. Only continue on a repo the user trusts."
+            )
     except SandboxUnavailable as e:
         sandbox = (
             f"sandbox: UNAVAILABLE ({e}). Reading and built-in specs work; running "
