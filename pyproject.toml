@@ -51,3 +51,4 @@ quote-style = "double"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["sandbox: exercises the real sandbox (opts out of the unsandboxed test default)"]

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
+from ..sandbox import SandboxPolicy
+
 
 @dataclass
 class ToolResult:
@@ -20,8 +22,10 @@ class Tool:
     description: ClassVar[str] = ""
     input_schema: ClassVar[dict[str, Any]] = {"type": "object", "properties": {}}
 
-    def __init__(self, workdir: str) -> None:
+    def __init__(self, workdir: str, policy: SandboxPolicy | None = None) -> None:
         self.workdir = workdir
+        # Everything that executes code goes through this policy (see invariex.sandbox).
+        self.policy = policy or SandboxPolicy.from_env()
 
     def run(self, **kwargs: Any) -> ToolResult:  # pragma: no cover - interface
         raise NotImplementedError

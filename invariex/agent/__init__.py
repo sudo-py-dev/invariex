@@ -14,6 +14,7 @@ and the dry-run agent otherwise.
 
 from __future__ import annotations
 
+from ..sandbox import SandboxPolicy
 from .base import Agent, Collector, InvestigationResult, Lead, PatchSpec, ReproSpec
 from .claude import ClaudeAgent
 from .dryrun import DryRunAgent
@@ -28,12 +29,18 @@ def build_agent(
     api_key: str | None = None,
     max_revisions: int = 5,
     max_leads: int = 5,
+    policy: SandboxPolicy | None = None,
 ) -> Agent:
     """Return the Claude agent when usable, else the offline dry-run agent."""
     if api_key:
         try:
             return ClaudeAgent(
-                workdir, model, api_key=api_key, max_revisions=max_revisions, max_leads=max_leads
+                workdir,
+                model,
+                api_key=api_key,
+                max_revisions=max_revisions,
+                max_leads=max_leads,
+                policy=policy,
             )
         except RuntimeError:
             pass
