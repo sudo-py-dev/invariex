@@ -13,6 +13,7 @@ def test_registry_has_all_tools():
         "run_check",
         "run_differential",
         "run_linearizability",
+        "run_http_race",
         "write_test",
         "run_test",
         "write_patch",

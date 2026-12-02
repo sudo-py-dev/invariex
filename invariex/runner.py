@@ -65,6 +65,12 @@ elif mode in ("cases", "diff"):
         rep = run_differential(model, real, generate, n=req["n"], seed=req["seed"],
                                boundary=boundary, compare=getattr(mod, "compare", None))
         print(json.dumps(rep.to_dict(), default=repr))
+elif mode == "http_race":
+    from invariex.httprace import serve_and_run
+    try:
+        print(json.dumps(serve_and_run(req["cfg"]), default=repr))
+    except ValueError as e:
+        print(json.dumps({"error": str(e)}))
 elif mode == "lin_plans":
     from invariex.linearizability import plans_from_module
     mod = _load(req["module"])
@@ -193,6 +199,16 @@ def sandbox_lin(
     return out
 
 
+def sandbox_http_race(
+    cfg: dict[str, Any], workdir: str, policy: SandboxPolicy | None
+) -> dict[str, Any]:
+    """Start the target server and race it, both inside the sandbox (loopback only)."""
+    out = _call({"mode": "http_race", "cfg": cfg}, workdir, policy)
+    if "error" in out and "status" not in out:
+        raise RunnerError(out["error"])
+    return out
+
+
 __all__ = [
     "RunnerError",
     "SandboxUnavailable",
@@ -200,6 +216,7 @@ __all__ = [
     "is_builtin",
     "sandbox_cases",
     "sandbox_diff",
+    "sandbox_http_race",
     "sandbox_lin",
     "sandbox_lin_plans",
     "sanity_module",
