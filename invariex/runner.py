@@ -38,6 +38,15 @@ if mode == "check":
         "violated": getattr(r, "violated", None), "trace": r.trace,
         "schedule": "" if r.ok else format_schedule(r.trace),
     }, default=list))
+elif mode == "sanity":
+    from invariex.checker import ConcurrencyModel
+    from invariex.sanity import sanity_check
+    mod = _load(req["module"])
+    model = getattr(mod, "MODEL", None)
+    if not isinstance(model, ConcurrencyModel):
+        print(json.dumps({"error": "module does not define a ConcurrencyModel MODEL"}))
+        raise SystemExit(0)
+    print(json.dumps(sanity_check(model).to_dict()))
 elif mode in ("cases", "diff"):
     from invariex.differential import run_differential
     mod = _load(req["module"])
@@ -111,6 +120,13 @@ def check_module(
     return out
 
 
+def sanity_module(module: str, workdir: str, policy: SandboxPolicy | None = None) -> dict[str, Any]:
+    out = _call({"mode": "sanity", "module": module}, workdir, policy)
+    if "error" in out:
+        raise RunnerError(out["error"])
+    return out
+
+
 def sandbox_cases(
     module: str, workdir: str, n: int, seed: int, policy: SandboxPolicy | None
 ) -> list[Any]:
@@ -141,4 +157,5 @@ __all__ = [
     "is_builtin",
     "sandbox_cases",
     "sandbox_diff",
+    "sanity_module",
 ]
