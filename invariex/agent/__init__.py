@@ -14,7 +14,7 @@ and the dry-run agent otherwise.
 
 from __future__ import annotations
 
-from .base import Agent, InvestigationResult
+from .base import Agent, InvestigationResult, ReproSpec
 from .claude import ClaudeAgent
 from .dryrun import DryRunAgent
 from .prompts import SYSTEM_PROMPT
@@ -42,5 +42,6 @@ __all__ = [
     "ClaudeAgent",
     "DryRunAgent",
     "InvestigationResult",
+    "ReproSpec",
     "build_agent",
 ]

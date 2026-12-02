@@ -87,6 +87,7 @@ class Settings:
     db: DbConfig = field(default_factory=DbConfig)
     model: str = DEFAULT_MODEL
     anthropic_api_key: str | None = None
+    repro_runs: int = 3  # consecutive identical failures needed to accept a repro
 
     @property
     def llm_available(self) -> bool:
@@ -99,6 +100,7 @@ class Settings:
             db=DbConfig.from_env(env),
             model=env.get("INVARIEX_MODEL", DEFAULT_MODEL),
             anthropic_api_key=env.get("ANTHROPIC_API_KEY") or None,
+            repro_runs=max(1, int(env.get("INVARIEX_REPRO_RUNS", "3"))),
         )
 
 

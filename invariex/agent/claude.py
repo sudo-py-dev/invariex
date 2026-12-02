@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from ..tools import ANTHROPIC_TOOL_SCHEMAS, Tool, registry
-from .base import InvestigationResult
+from .base import InvestigationResult, ReproSpec
 from .prompts import SYSTEM_PROMPT
 
 
@@ -37,6 +37,7 @@ class ClaudeAgent:
                 ),
             }
         ]
+        last_test_path = ""
         for _ in range(self.max_steps):
             resp = self._client.messages.create(
                 model=self.model,
@@ -59,6 +60,11 @@ class ClaudeAgent:
                     payload = {"ok": r.ok, "content": r.content, "data": r.data}
                     if r.data and r.data.get("ok") is False and "trace" in r.data:
                         out.counterexample = r.data
+                    if tu.name == "write_test" and r.ok:
+                        last_test_path = str(tu.input.get("path", ""))
+                    if tu.name == "run_test" and r.data and r.data.get("passed") is False:
+                        # A claim only: the orchestrator re-runs it before believing it.
+                        out.repro = ReproSpec(str(tu.input.get("command", "")), last_test_path)
                 out.transcript.append({"tool": tu.name, "input": tu.input, "out": payload})
                 results.append(
                     {

@@ -12,11 +12,12 @@ import json
 import subprocess
 from pathlib import Path
 
-from .agent import Agent, build_agent
+from .agent import Agent, ReproSpec, build_agent
 from .config import Settings
 from .models import Candidate, Finding, ImpactClass, Job, Phase
 from .report import write_reports
 from .store import Store
+from .tools.repro import verify_repro
 
 
 def _git_sha(repo_path: str) -> str:
@@ -73,11 +74,11 @@ class Orchestrator:
         self.store.save(job)
         return job
 
-    def run(self, job: Job, spec_module: str | None = None) -> Job:
+    def run(self, job: Job, spec_module: str | None = None, agent: Agent | None = None) -> Job:
         """Run the loop to completion (or budget exhaustion) over all targets."""
         job.status = "running"
         self.store.save(job)
-        agent = build_agent(
+        agent = agent or build_agent(
             job.repo_path,
             job.model_version,
             spec_module=spec_module,
@@ -123,9 +124,10 @@ class Orchestrator:
         job.candidates.append(cand)
         self.store.save(job)
 
-        proven, test_path, patch_path = self._prove(job, cand)
+        proven, test_path, patch_path = self._prove(job, cand, result.repro)
         if not proven:
-            cand.phase = Phase.DONE
+            # Still a lead: kept on the job for the report, never a finding.
+            cand.phase = Phase.TRIAGE
             self.store.save(job)
             return
 
@@ -134,7 +136,8 @@ class Orchestrator:
         cand.repro_test_path = test_path
         cand.patch_path = patch_path
         cand.impact = classify_impact(cand.description, job.hint)
-        cand.reachable_from_public_api = True
+        # Reachability is not established by the model check; stay conservative.
+        cand.reachable_from_public_api = False
 
         job.findings.append(
             Finding(
@@ -143,28 +146,42 @@ class Orchestrator:
                 description=cand.description,
                 severity=cand.severity,
                 impact=cand.impact,
-                repro_test_path=test_path or "(trace replay)",
+                repro_test_path=test_path or cand.repro_command,
                 patch_path=patch_path,
                 bound=ce.get("bound", "unspecified"),
                 source_file=target,
+                repro_command=cand.repro_command,
+                repro_runs=cand.repro_runs,
             )
         )
         self.store.save(job)
 
-    def _prove(self, job: Job, cand: Candidate) -> tuple[bool, str | None, str | None]:
-        """Turn a lead into a proof. Returns (proven, test_path, patch_path).
+    def _prove(
+        self, job: Job, cand: Candidate, repro: ReproSpec | None
+    ) -> tuple[bool, str | None, str | None]:
+        """The prove-it gate. Returns (proven, test_path, patch_path).
 
-        The real agent writes and runs a failing test here (write_test/run_test).
-        The offline path persists the concrete bounded trace as the proof
-        artifact so the pipeline is exercised end to end.
+        A model counterexample is only a lead. It becomes a finding when a real
+        reproduction command, re-run here, fails identically on the unmodified
+        code. The agent's own claim that a test fails is never enough, and a
+        trace replay is never a proof. Leads keep their trace for the report.
         """
         trace = cand.counterexample.get("trace") if cand.counterexample else None
-        if not trace:
+        if trace:
+            lead = Path(job.repo_path) / ".invariex" / "leads" / f"{cand.id}.trace.json"
+            lead.parent.mkdir(parents=True, exist_ok=True)
+            lead.write_text(json.dumps(trace, indent=2), encoding="utf-8")
+            cand.lead_trace_path = str(lead)
+        if repro is None or not repro.command.strip():
+            cand.proof_note = "no reproduction test: model counterexample only"
             return (False, None, None)
-        out = Path(job.repo_path) / ".invariex" / "repro" / f"{cand.id}.trace.json"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(trace, indent=2), encoding="utf-8")
-        return (True, str(out), None)
+        verdict = verify_repro(job.repo_path, repro.command, runs=self.settings.repro_runs)
+        if not verdict.ok:
+            cand.proof_note = f"reproduction rejected: {verdict.reason}"
+            return (False, None, None)
+        cand.repro_command = repro.command
+        cand.repro_runs = len(verdict.runs)
+        return (True, repro.test_path or None, None)
 
     def report(self, job: Job, out_dir: str) -> dict[str, str]:
         return write_reports(job, out_dir)
