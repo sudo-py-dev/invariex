@@ -1,23 +1,59 @@
 name: ci
 
+# Tiers
+#   fast   Ubuntu, Python 3.10-3.13: format, lint, tests, smoke checks. Runs on every PR push.
+#   heavy  macOS and Windows test jobs plus the sandbox jobs (ubuntu and arm). Runs on every
+#          push to main, on manual runs, and on PRs that carry the "full-ci" label.
+# To run the heavy tier on a PR, add the label "full-ci". It stays on for later pushes
+# while the label is attached. Other labels do not trigger or cancel anything.
+# Docs-only changes (docs/, assets/, *.md, LICENSE) skip this workflow. CodeQL and
+# DevSkim have their own triggers and are not affected.
+# "ci-ok" is the one check that says the tiers that were due all passed. Mark it as
+# required in branch protection if you want a hard gate.
+
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "assets/**", "**.md", "LICENSE"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths-ignore: ["docs/**", "assets/**", "**.md", "LICENSE"]
+  workflow_dispatch:
+
+# A new push to a PR cancels that PR's older runs. Runs on main are never cancelled.
+# Adding an unrelated label gets its own group so it cannot cancel a real run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'noop' || 'run' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    # Skip when someone only added an unrelated label.
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.p.outputs.heavy }}
+      matrix: ${{ steps.p.outputs.matrix }}
+    steps:
+      - id: p
+        env:
+          EVENT: ${{ github.event_name }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          heavy=false
+          if [ "$EVENT" != pull_request ] || echo "$LABELS" | grep -q '"full-ci"'; then heavy=true; fi
+          fast='{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.11"},{"os":"ubuntu-latest","python-version":"3.12"},{"os":"ubuntu-latest","python-version":"3.13"}'
+          extra='{"os":"macos-latest","python-version":"3.10"},{"os":"macos-latest","python-version":"3.13"},{"os":"windows-latest","python-version":"3.10"},{"os":"windows-latest","python-version":"3.13"}'
+          if [ "$heavy" = true ]; then m="$fast,$extra"; else m="$fast"; fi
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "matrix={\"include\":[$m]}" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
-        include:
-          - { os: macos-latest, python-version: "3.10" }
-          - { os: macos-latest, python-version: "3.13" }
-          - { os: windows-latest, python-version: "3.10" }
-          - { os: windows-latest, python-version: "3.13" }
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     defaults:
       run:
         shell: bash  # Git Bash on Windows, so the smoke checks below run everywhere
@@ -50,6 +86,8 @@ jobs:
   # The bwrap, seccomp and cgroup tests skip where the tools are missing; here they
   # must run, on both supported seccomp arches (real arm64 hardware, not emulation).
   sandbox:
+    needs: plan
+    if: needs.plan.outputs.heavy == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -80,3 +118,17 @@ jobs:
         env:
           INVARIEX_TEST_REQUIRE_SANDBOX: bwrap,cgroup
         run: uv run pytest tests/test_sandbox.py tests/test_seccomp.py -rs
+
+  # Single gate for branch protection. Fails if any job that was due failed or was
+  # cancelled; passes when the heavy tier was correctly skipped.
+  ci-ok:
+    needs: [plan, test, sandbox]
+    if: always() && needs.plan.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results
+        env:
+          RESULTS: ${{ needs.plan.result }} ${{ needs.test.result }} ${{ needs.sandbox.result }}
+        run: |
+          echo "plan test sandbox: $RESULTS"
+          case "$RESULTS" in *failure*|*cancelled*) exit 1 ;; esac
