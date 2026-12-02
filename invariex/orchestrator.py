@@ -173,7 +173,10 @@ class Orchestrator:
         patch_path = lead.patch.path if lead.patch and verified else None
         cand.patch_path = patch_path
         cand.phase = Phase.DONE
-        cand.impact = classify_impact(cand.description, job.hint)
+        if any(step.get("kind") == "deadlock" for step in trace):
+            cand.impact = ImpactClass.DEADLOCK  # the checker's own verdict, not a text guess
+        else:
+            cand.impact = classify_impact(cand.description, job.hint)
         # Reachability is not established by the model check; stay conservative.
         cand.reachable_from_public_api = False
 

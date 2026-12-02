@@ -96,6 +96,9 @@ def _schedule_block(f) -> list[str]:
     out = ["**Interleaving that triggers it**", ""]
     for n, s in enumerate(f.trace, 1):
         kind = s.get("kind", "op")
+        if kind == "deadlock":
+            out.append(f"{n}. **deadlock**: every unfinished thread is waiting and none can move")
+            continue
         who = f"thread {s['thread']}" if kind != "fault" else "environment"
         out.append(f"{n}. {who}: `{s['op']}`" + (" (crash)" if kind == "crash" else ""))
     return [*out, ""]

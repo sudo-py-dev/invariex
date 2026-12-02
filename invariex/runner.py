@@ -35,7 +35,7 @@ if mode == "check":
     r = check(model, max_threads=req.get("max_threads"))
     print(json.dumps({
         "ok": r.ok, "exhausted": r.exhausted, "bound": r.bound, "explored": r.explored,
-        "violated": getattr(r, "violated", None), "trace": r.trace,
+        "violated": getattr(r, "violated", None), "verdict": r.verdict, "trace": r.trace,
         "schedule": "" if r.ok else format_schedule(r.trace),
     }, default=list))
 elif mode == "sanity":

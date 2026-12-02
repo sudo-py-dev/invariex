@@ -22,6 +22,7 @@ BUILTIN_SPECS: dict[str, str] = {
     "fsync_retry": "invariex.specs.fsync_retry",
     "stale_leader_revoke": "invariex.specs.stale_leader_revoke",
     "crash_recovery_lock": "invariex.specs.crash_recovery_lock",
+    "lock_order_deadlock": "invariex.specs.lock_order_deadlock",
 }
 
 

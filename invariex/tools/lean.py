@@ -127,6 +127,7 @@ class RunCheck(Tool):
                 "bound": res.bound,
                 "explored": res.explored,
                 "violated": getattr(res, "violated", None),
+                "verdict": res.verdict,
                 "trace": res.trace,
                 "schedule": "" if res.ok else format_schedule(res.trace),
             }
@@ -152,13 +153,15 @@ class RunCheck(Tool):
                 },
             )
         steps = result["schedule"]
+        label = "DEADLOCK" if result.get("verdict") == "deadlock" else "COUNTEREXAMPLE"
         return ToolResult(
             True,  # the tool ran fine; the *model* has a counterexample
-            f"COUNTEREXAMPLE ({result['violated']}) within {result['bound']}:\n{steps}",
+            f"{label} ({result['violated']}) within {result['bound']}:\n{steps}",
             {
                 "ok": False,
                 "bound": result["bound"],
                 "violated": result["violated"],
+                "verdict": result.get("verdict") or "violation",
                 "trace": result["trace"],
             },
         )

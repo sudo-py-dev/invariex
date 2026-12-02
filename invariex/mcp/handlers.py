@@ -123,7 +123,8 @@ def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
             )
         return _text(f"OK: no invariant violation in {res.explored} states ({res.bound}).")
     steps = format_schedule(res.trace)
-    return _text(f"COUNTEREXAMPLE ({res.violated}) within {res.bound}\n  schedule: {steps}")
+    label = "DEADLOCK" if res.verdict == "deadlock" else "COUNTEREXAMPLE"
+    return _text(f"{label} ({res.violated}) within {res.bound}\n  schedule: {steps}")
 
 
 def _tool_scan(args: dict[str, Any]) -> dict[str, Any]:
