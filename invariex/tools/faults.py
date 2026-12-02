@@ -7,7 +7,7 @@ from typing import Any
 
 from ..faults import ERRNOS, SYSCALLS, availability, validate_faults
 from ..runner import RunnerError, sandbox_faults
-from ..sandbox import SandboxUnavailable
+from ..sandbox import SandboxUnavailable, ensure_available
 from .base import Tool, ToolResult, register
 
 
@@ -75,6 +75,10 @@ class RunWithFaults(Tool):
             cwd = str(_resolve(self.workdir, workdir))
         except (ValueError, TypeError) as e:
             return ToolResult(False, f"bad request: {e}")
+        try:
+            ensure_available(self.policy)  # refuse first, exactly like the other code-running tools
+        except SandboxUnavailable as e:
+            return ToolResult(False, f"refusing to run the command: {e}")
         reason = availability()
         if reason:
             return self._unavailable(reason)

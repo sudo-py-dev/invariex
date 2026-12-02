@@ -35,10 +35,8 @@ from __future__ import annotations
 
 import ctypes
 import errno as _errno
-import fcntl
 import os
 import platform
-import select
 import shlex
 import signal
 import socket
@@ -213,6 +211,8 @@ def _respond(nfd: int, nid: int, *, error: int = 0, val: int = 0, cont: bool = F
         "<QqiI", nid, val, -error if error else 0, _USER_NOTIF_FLAG_CONTINUE if cont else 0
     )
     try:
+        import fcntl
+
         fcntl.ioctl(nfd, _IOCTL_NOTIF_SEND, resp)
     except OSError:
         pass  # the tracee died or was interrupted: nothing to answer
@@ -299,6 +299,9 @@ def run_with_faults(
             "reason": f"seccomp user notification is not usable here: {text}",
             "fired": [],
         }
+    import fcntl
+    import select
+
     nfd = fds[0]
     counts = {n: 0 for n in set(names.values())}
     remaining = [dict(f, _matched=0, _fired=0) for f in faults]
