@@ -65,6 +65,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     for f in job.findings:
         print(f"  [{f.severity.value}] {f.target}: {f.description[:80]}")
     print(f"reports: {paths['markdown']} , {paths['sarif']}")
+    print(f"codehawk: {paths['codehawk']} (merge into .codehawk/findings.json)")
     return 1 if job.findings else 0
 
 
