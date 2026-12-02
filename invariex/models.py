@@ -87,6 +87,7 @@ class Candidate:
     lead_trace_path: str | None = None  # model-only counterexample (a lead, not a finding)
     proof_note: str = ""  # why the lead was not promoted to a finding
     model_validation: dict[str, Any] = field(default_factory=dict)  # differential-test result
+    fix_verification: dict[str, Any] = field(default_factory=dict)  # verify_fix result
 
     @property
     def severity(self) -> Severity:
@@ -121,6 +122,7 @@ class Finding:
     repro_command: str = ""
     repro_runs: int = 0
     model_validation: dict[str, Any] = field(default_factory=dict)
+    fix_verification: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -137,6 +139,7 @@ class Finding:
             "repro_command": self.repro_command,
             "repro_runs": self.repro_runs,
             "model_validation": self.model_validation,
+            "fix_verification": self.fix_verification,
         }
 
 
