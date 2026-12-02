@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from invariex.config import DbConfig, Settings
+from invariex.sandbox import SandboxPolicy
 from invariex.store import Store
 
 
@@ -18,7 +19,13 @@ def store(tmp_path):
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(db=DbConfig(path=str(tmp_path / "state.db")), model="test-model")
+    # Read the sandbox policy from the env the autouse fixture set (unsandboxed opt-in),
+    # not the default, which only works on hosts that happen to have bubblewrap.
+    return Settings(
+        db=DbConfig(path=str(tmp_path / "state.db")),
+        model="test-model",
+        sandbox=SandboxPolicy.from_env(),
+    )
 
 
 @pytest.fixture(autouse=True)
