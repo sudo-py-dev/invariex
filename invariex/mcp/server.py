@@ -6,7 +6,10 @@ Claude Code, Claude Desktop, Cursor, and other agent runtimes, with no
 third-party packages, so `uvx` / `pipx` can run it anywhere.
 
 Methods: ``initialize``, ``notifications/initialized``, ``tools/list``,
-``tools/call``, ``ping``.
+``tools/call``, ``prompts/list``, ``prompts/get``, ``ping``.
+
+No API key is needed: the client's own model drives the hunt through the
+``invariex_session_*`` tools (see :mod:`invariex.mcp.session`).
 
 Run it with ``invariex mcp`` or ``python -m invariex.mcp``.
 """
@@ -20,8 +23,49 @@ from typing import Any, TextIO
 from .. import __version__
 from .handlers import TOOLS, dispatch
 
-PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "invariex", "version": __version__}
+PROTOCOL_VERSION = "2025-06-18"
+SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+SERVER_INFO = {"name": "invariex", "title": "Invariex", "version": __version__}
+
+INSTRUCTIONS = (
+    "Invariex finds concurrency and distributed-systems bugs (races, TOCTOU, lost "
+    "updates, lease/double-charge, crash-recovery) and reports only bugs proven by a "
+    "failing reproduction test. You are the agent: call invariex_session_start with "
+    "the repo, follow the workflow it returns using the invariex_* tools with the "
+    "session id, then call invariex_session_finish, which re-runs your reproduction "
+    "on the server. No API key is needed. invariex_check runs a built-in spec directly."
+)
+
+PROMPTS = [
+    {
+        "name": "hunt",
+        "title": "Hunt for concurrency bugs",
+        "description": "Drive an invariex bug hunt over a repo with your own model.",
+        "arguments": [
+            {"name": "repo", "description": "Repository path (default: .)", "required": False},
+            {"name": "hint", "description": "Suspected bug, in a sentence", "required": False},
+        ],
+    }
+]
+
+
+def _prompt_get(name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
+    if name != "hunt":
+        return None
+    repo = arguments.get("repo") or "."
+    hint = arguments.get("hint") or "(none: look for any concurrency or distributed bug)"
+    text = (
+        f"Hunt for concurrency and distributed-systems bugs in `{repo}` with invariex.\n"
+        f"Hint: {hint}\n\n"
+        "1. Call invariex_session_start with that repo and hint.\n"
+        "2. Follow the workflow it returns, calling the invariex_* tools with the session id.\n"
+        "3. Call invariex_session_finish and summarise the proven findings, their bounds, "
+        "and any unproven leads. Never present a lead as a bug."
+    )
+    return {
+        "description": "Invariex bug hunt",
+        "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+    }
 
 
 def _result(msg_id: Any, result: dict[str, Any]) -> dict[str, Any]:
@@ -43,18 +87,31 @@ def handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
     if method == "initialize":
+        requested = params.get("protocolVersion")
+        version = requested if requested in SUPPORTED_VERSIONS else PROTOCOL_VERSION
         return _result(
             msg_id,
             {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {"listChanged": False}},
+                "protocolVersion": version,
+                "capabilities": {
+                    "tools": {"listChanged": False},
+                    "prompts": {"listChanged": False},
+                },
                 "serverInfo": SERVER_INFO,
+                "instructions": INSTRUCTIONS,
             },
         )
     if method == "ping":
         return _result(msg_id, {})
     if method == "tools/list":
         return _result(msg_id, {"tools": TOOLS})
+    if method == "prompts/list":
+        return _result(msg_id, {"prompts": PROMPTS})
+    if method == "prompts/get":
+        prompt = _prompt_get(params.get("name", ""), params.get("arguments") or {})
+        if prompt is None:
+            return _error(msg_id, -32602, f"unknown prompt: {params.get('name')}")
+        return _result(msg_id, prompt)
     if method == "tools/call":
         name = params.get("name", "")
         arguments = params.get("arguments") or {}

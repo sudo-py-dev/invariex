@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from .session import SESSION_TOOLS
+from .session import dispatch as _session_dispatch
+from .session import handles as _session_handles
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "invariex_list_specs",
@@ -40,10 +44,10 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "invariex_scan",
         "description": (
-            "Scan a repository for concurrency/distributed bugs. With "
-            "ANTHROPIC_API_KEY set, the real agent drives the loop; otherwise "
-            "an offline dry-run agent checks the given --spec. Returns proven "
-            "findings only (each with a reproduction artifact)."
+            "Autonomous scan that calls the Anthropic API itself (needs "
+            "ANTHROPIC_API_KEY on the server), or, offline, checks a built-in `spec`. "
+            "Without a key, prefer invariex_session_start: you drive the hunt with "
+            "your own model. Returns proven findings only."
         ),
         "inputSchema": {
             "type": "object",
@@ -83,6 +87,9 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
 ]
+
+
+TOOLS += SESSION_TOOLS
 
 
 def _text(text: str, is_error: bool = False) -> dict[str, Any]:
@@ -131,7 +138,15 @@ def _tool_scan(args: dict[str, Any]) -> dict[str, Any]:
         repo = str(safe_repo(repo))
     except PathNotAllowed as e:
         return _text(f"refused: {e}", is_error=True)
-    orch = Orchestrator(settings=Settings.from_env())
+    settings = Settings.from_env()
+    if not settings.llm_available and not args.get("spec"):
+        return _text(
+            "invariex_scan has no ANTHROPIC_API_KEY and no `spec`, so nothing would run. "
+            "Drive the hunt yourself instead: call invariex_session_start with this repo "
+            "(no API key needed), or pass a built-in `spec` (see invariex_list_specs).",
+            is_error=True,
+        )
+    orch = Orchestrator(settings=settings)
     job = orch.create_job(
         repo_path=repo,
         hint=args.get("hint", ""),
@@ -204,6 +219,8 @@ _DISPATCH = {
 def dispatch(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
     """Run a tool by name. Returns MCP tools/call content (never raises)."""
     handler = _DISPATCH.get(name)
+    if handler is None and _session_handles(name):
+        handler = lambda args: _session_dispatch(name, args)  # noqa: E731
     if handler is None:
         return _text(f"unknown tool: {name}", is_error=True)
     try:

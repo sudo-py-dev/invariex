@@ -20,13 +20,19 @@ def test_tools_list_matches_handlers():
     resp = handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = {t["name"] for t in resp["result"]["tools"]}
     assert names == {t["name"] for t in TOOLS}
-    assert names == {
+    assert {
         "invariex_list_specs",
         "invariex_check",
         "invariex_scan",
         "invariex_report",
         "invariex_languages",
-    }
+        "invariex_session_start",
+        "invariex_session_finish",
+        "invariex_run_check",
+        "invariex_write_test",
+        "invariex_run_test",
+        "invariex_log_revision",
+    } <= names
 
 
 def test_unknown_method_is_jsonrpc_error():
@@ -106,3 +112,149 @@ def test_serve_stdio_parse_error():
     serve_stdio(stdin=io.StringIO("not json\n"), stdout=out)
     resp = json.loads(out.getvalue())
     assert resp["error"]["code"] == -32700
+
+
+# ---- host-driven sessions (no API key: the MCP client's model is the agent) ----
+
+
+def _session_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVARIEX_ALLOWED_ROOTS", str(tmp_path))
+    monkeypatch.setenv("INVARIEX_DB_PATH", str(tmp_path / "state.db"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "acct.py").write_text("import threading\nlock = threading.Lock()\n")
+    return repo
+
+
+def _sid(out):
+    line = out["content"][0]["text"].splitlines()[0]
+    assert line.startswith("session: ")
+    return line.split(": ", 1)[1]
+
+
+def test_initialize_advertises_prompts_and_instructions():
+    resp = handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-03-26"},
+        }
+    )
+    res = resp["result"]
+    assert res["protocolVersion"] == "2025-03-26"
+    assert "prompts" in res["capabilities"]
+    assert "invariex_session_start" in res["instructions"]
+
+
+def test_unknown_protocol_version_falls_back_to_latest():
+    resp = handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "1999-01-01"},
+        }
+    )
+    assert resp["result"]["protocolVersion"] == "2025-06-18"
+
+
+def test_prompts_list_and_get():
+    names = [
+        p["name"]
+        for p in handle_message({"jsonrpc": "2.0", "id": 1, "method": "prompts/list"})["result"][
+            "prompts"
+        ]
+    ]
+    assert names == ["hunt"]
+    got = handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "prompts/get",
+            "params": {"name": "hunt", "arguments": {"hint": "double charge"}},
+        }
+    )
+    assert "double charge" in got["result"]["messages"][0]["content"]["text"]
+    bad = handle_message(
+        {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "nope"}}
+    )
+    assert bad["error"]["code"] == -32602
+
+
+def test_agent_tools_require_session():
+    for t in TOOLS:
+        if t["name"] in ("invariex_session_start",) or "session" not in t["inputSchema"].get(
+            "properties", {}
+        ):
+            continue
+        assert t["inputSchema"]["required"][0] == "session"
+    out = dispatch("invariex_run_check", {"session": "nope", "spec_module": "toctou"})
+    assert out["isError"] is True
+
+
+def test_scan_without_key_or_spec_points_to_session(tmp_path, monkeypatch):
+    repo = _session_env(tmp_path, monkeypatch)
+    out = dispatch("invariex_scan", {"repo": str(repo)})
+    assert out["isError"] is True
+    assert "invariex_session_start" in out["content"][0]["text"]
+
+
+def test_session_lead_without_repro_is_not_a_finding(tmp_path, monkeypatch):
+    repo = _session_env(tmp_path, monkeypatch)
+    start = dispatch("invariex_session_start", {"repo": str(repo), "hint": "race"})
+    assert start["isError"] is False
+    sid = _sid(start)
+    chk = dispatch("invariex_run_check", {"session": sid, "spec_module": "invariex.specs.toctou"})
+    assert "COUNTEREXAMPLE" in chk["content"][0]["text"]
+    assert "1 lead(s)" in chk["content"][0]["text"]
+    fin = dispatch("invariex_session_finish", {"session": sid})
+    text = fin["content"][0]["text"]
+    assert "proven findings: 0" in text
+    assert "unproven lead" in text
+    # The session is gone after finishing.
+    again = dispatch("invariex_run_check", {"session": sid, "spec_module": "toctou"})
+    assert again["isError"] is True
+
+
+def test_session_repro_is_rerun_by_server(tmp_path, monkeypatch):
+    repo = _session_env(tmp_path, monkeypatch)
+    sid = _sid(dispatch("invariex_session_start", {"repo": str(repo)}))
+    dispatch("invariex_run_check", {"session": sid, "spec_module": "invariex.specs.toctou"})
+    w = dispatch(
+        "invariex_write_test",
+        {
+            "session": sid,
+            "path": "test_race.py",
+            "content": "def test_race():\n    assert False, 'double withdraw'\n",
+        },
+    )
+    assert w["isError"] is False, w
+    cmd = "python -m pytest -q test_race.py"
+    r = dispatch("invariex_run_test", {"session": sid, "command": cmd})
+    assert r["isError"] is False or "failed" in r["content"][0]["text"].lower()
+    fin = dispatch("invariex_session_finish", {"session": sid})
+    text = fin["content"][0]["text"]
+    assert "proven findings: 1" in text, text
+    assert "reports:" in text
+
+
+def test_log_revision_budget(tmp_path, monkeypatch):
+    repo = _session_env(tmp_path, monkeypatch)
+    monkeypatch.setenv("INVARIEX_MAX_REVISIONS", "1")
+    sid = _sid(dispatch("invariex_session_start", {"repo": str(repo)}))
+    ok = dispatch("invariex_log_revision", {"session": sid, "reason": "misread"})
+    assert ok["isError"] is False
+    over = dispatch("invariex_log_revision", {"session": sid, "reason": "again"})
+    assert over["isError"] is True
+    dispatch("invariex_session_finish", {"session": sid})
+
+
+def test_session_start_refuses_outside_roots(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVARIEX_ALLOWED_ROOTS", str(tmp_path / "only"))
+    (tmp_path / "only").mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    out = dispatch("invariex_session_start", {"repo": str(other)})
+    assert out["isError"] is True
