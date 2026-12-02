@@ -32,11 +32,14 @@ def _ce():
 
 
 class _FakeAgent:
-    def __init__(self, repro=None):
+    def __init__(self, repro=None, validation=None):
         self._repro = repro
+        self._validation = validation
 
     def investigate(self, target, hint):
-        return InvestigationResult(counterexample=_ce(), repro=self._repro)
+        return InvestigationResult(
+            counterexample=_ce(), repro=self._repro, validation=self._validation
+        )
 
 
 def _repo(store):
@@ -105,3 +108,33 @@ def test_create_job_uses_settings_model(store, settings):
     orch = Orchestrator(store=store, settings=settings)
     job = orch.create_job(repo_path=str(Path(store.config.path).parent))
     assert job.model_version == "test-model"
+
+
+def test_finding_records_model_validation(store, settings):
+    orch = Orchestrator(store=store, settings=settings)
+    job = orch.create_job(repo_path=_repo(store), hint="double charge")
+    cmd = f"{sys.executable} -c 'raise SystemExit(\"AssertionError: x\")'"
+    val = {"status": "validated", "total": 500, "seed": 4, "mismatch_count": 0}
+    orch.run(job, agent=_FakeAgent(ReproSpec(cmd), val))
+    assert job.findings[0].model_validation == val
+    assert "validated, 0 mismatches on 500 cases" in to_markdown(job)
+
+
+def test_finding_without_validation_says_unvalidated(store, settings):
+    orch = Orchestrator(store=store, settings=settings)
+    job = orch.create_job(repo_path=_repo(store), hint="double charge")
+    cmd = f"{sys.executable} -c 'raise SystemExit(\"AssertionError: x\")'"
+    orch.run(job, agent=_FakeAgent(ReproSpec(cmd)))
+    assert job.findings[0].model_validation["status"] == "unvalidated"
+    assert "unvalidated" in to_markdown(job)
+
+
+def test_mismatch_is_flagged_in_report(store, settings):
+    orch = Orchestrator(store=store, settings=settings)
+    job = orch.create_job(repo_path=_repo(store), hint="double charge")
+    cmd = f"{sys.executable} -c 'raise SystemExit(\"AssertionError: x\")'"
+    val = {"status": "mismatch", "total": 100, "mismatch_count": 4, "seed": 0}
+    orch.run(job, agent=_FakeAgent(ReproSpec(cmd), val))
+    assert "modelling artefact" in to_markdown(job)
+    reloaded = store.load(job.id)
+    assert reloaded.findings[0].model_validation["mismatch_count"] == 4

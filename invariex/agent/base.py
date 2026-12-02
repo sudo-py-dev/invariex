@@ -29,6 +29,7 @@ class InvestigationResult:
 
     counterexample: dict[str, Any] | None = None
     repro: ReproSpec | None = None
+    validation: dict[str, Any] | None = None  # latest run_differential result
     transcript: list[dict[str, Any]] = field(default_factory=list)
 
 
