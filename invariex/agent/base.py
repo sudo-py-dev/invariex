@@ -7,15 +7,28 @@ from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass
+class ReproSpec:
+    """A reproduction the agent claims fails on the current code.
+
+    The orchestrator never trusts this: it re-runs ``command`` itself.
+    """
+
+    command: str
+    test_path: str = ""
+
+
+@dataclass
 class InvestigationResult:
     """What an agent returns after investigating one target.
 
     ``counterexample`` is the checker's structured output when the model
     diverges from intent (``{"ok": False, "bound": ..., "trace": [...]}``),
-    or ``None`` when nothing was found.
+    or ``None`` when nothing was found. ``repro`` is the agent's claimed failing
+    test, if it wrote one.
     """
 
     counterexample: dict[str, Any] | None = None
+    repro: ReproSpec | None = None
     transcript: list[dict[str, Any]] = field(default_factory=list)
 
 
