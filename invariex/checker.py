@@ -36,6 +36,8 @@ bounded `decide` / SMT is the production path.
 from __future__ import annotations
 
 import copy
+import dis
+import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -92,6 +94,9 @@ class CheckResult:
     verdict: str = ""  # ok | violation | deadlock | inconclusive
     explored: int = 0  # distinct (positions, faults, state) points visited
     exhausted: bool = True  # False when the state budget ran out before the space did
+    transitions: int = 0  # steps taken (a step into an already seen point counts)
+    reduction: str = "none"  # what pruned the search: none | symmetry | sleep-sets
+    sampled: int = 0  # PCT schedules sampled after the budget ran out
 
 
 def format_schedule(trace: Sequence[dict]) -> str:
@@ -133,6 +138,31 @@ def _freeze(value):
     return ("v", value)
 
 
+def _reads_arg(fn: Any, idx: int) -> bool:
+    """Might ``fn`` read its positional argument ``idx`` (the thread id)? Conservative.
+
+    True unless the function is plain Python with that parameter and no load of it
+    anywhere in its bytecode or in the code of functions nested inside it.
+    """
+    code = getattr(fn, "__code__", None)
+    if code is None or code.co_flags & 0x04:  # not plain Python, or takes *args
+        return True
+    if code.co_argcount <= idx:
+        return False
+    name = code.co_varnames[idx]
+
+    def scan(c) -> bool:
+        for ins in dis.get_instructions(c):
+            if not ins.opname.startswith("LOAD"):
+                continue
+            v = ins.argval
+            if v == name or (isinstance(v, tuple) and name in v):
+                return True
+        return any(scan(k) for k in c.co_consts if hasattr(k, "co_code"))
+
+    return scan(code)
+
+
 def _unpack(result, pc: int) -> tuple[State, int]:
     """An op returns a state, or (state, goto) to jump within its program."""
     if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], int):
@@ -144,6 +174,9 @@ def check(
     model: ConcurrencyModel,
     max_threads: int | None = None,
     max_states: int = DEFAULT_MAX_STATES,
+    symmetry: bool = True,
+    pct_samples: int = 200,
+    seed: int = 0,
 ) -> CheckResult:
     """Exhaustively check every interleaving up to the bound.
 
@@ -157,6 +190,16 @@ def check(
     ``max_states`` distinct points are visited first, the result is ok=True
     with ``exhausted=False`` and the bound says so; callers must not treat that
     as a clean run.
+
+    Symmetry reduction (``symmetry=True``): when every thread runs the same program and
+    no op, guard, ``on_crash`` or recovery step reads the thread id, permuting the
+    threads cannot change the future, so points that differ only by which thread is
+    where are one point. Traces stay concrete schedules. Skipped otherwise.
+
+    PCT fallback: when the budget runs out, ``pct_samples`` random schedules are run
+    with PCT priorities (random thread priorities, random priority change points) and
+    a violation found that way is returned as a real trace. A clean sample proves
+    nothing and the verdict stays inconclusive. Partial-order reduction is not done.
     """
     threads = min(model.threads, max_threads) if max_threads else model.threads
     steps = max((len(model.program(t)) for t in range(threads)), default=0)
@@ -254,8 +297,33 @@ def check(
             explored=len(seen),
         )
 
+    def symmetric() -> bool:
+        if not symmetry or threads < 2:
+            return False
+        first = model.program(0)
+        if any(
+            model.program(t) is not first and list(model.program(t)) != list(first)
+            for t in range(1, threads)
+        ):
+            return False
+        fns = []
+        for prog in (first, model.recovery or ()):
+            for e in prog:
+                _, op, guard = _entry(e)
+                fns += [op] + ([guard] if guard else [])
+        if any(_reads_arg(f, 1) for f in fns):
+            return False
+        return not (model.on_crash and _reads_arg(model.on_crash, 1))
+
+    sym = symmetric()
+    if sym:
+        bound += "; symmetry-reduced"
+
     def key_of(node):
         state, pcs, modes, used, crashes = node
+        if sym:
+            pm = tuple(sorted(zip(pcs, modes, strict=True)))
+            return (pm, used, crashes, _freeze(state))
         return (pcs, modes, used, crashes, _freeze(state))
 
     root = (
@@ -266,6 +334,7 @@ def check(
         0,
     )
     seen: set = {key_of(root)}
+    transitions = 0
     trace: list[dict] = []
     if (dl := deadlock_result(root, root[0])) is not None:
         return dl
@@ -279,6 +348,7 @@ def check(
             if trace:
                 trace.pop()
             continue
+        transitions += 1
         step = {**ev, "state": copy.deepcopy(state)}
         trace.append(step)
         if not model.invariant(state):
@@ -289,6 +359,8 @@ def check(
                 violated=model.invariant_desc or "invariant violated",
                 verdict="violation",
                 explored=len(seen),
+                transitions=transitions,
+                reduction="symmetry" if sym else "none",
             )
         key = key_of(node)
         if key in seen:
@@ -302,12 +374,69 @@ def check(
         if (dl := deadlock_result(node, state)) is not None:
             return dl
         stack.append(moves(node))
+    red = "symmetry" if sym else "none"
     if out_of_budget:
+        base = f"{bound}; NOT EXHAUSTED: stopped after {max_states} states"
+        hit = _pct(root, moves, model, threads, pct_samples, seed)
+        if hit is not None:
+            return CheckResult(
+                ok=False,
+                bound=f"{base}; violation found by PCT sampling (seed {seed})",
+                trace=hit,
+                violated=model.invariant_desc or "invariant violated",
+                verdict="violation",
+                explored=len(seen),
+                transitions=transitions,
+                reduction=red,
+                exhausted=False,
+                sampled=pct_samples,
+            )
         return CheckResult(
             ok=True,
-            bound=f"{bound}; NOT EXHAUSTED: stopped after {max_states} states",
+            bound=f"{base}; {pct_samples} PCT samples found nothing (not a proof)",
             verdict="inconclusive",
             explored=len(seen),
             exhausted=False,
+            transitions=transitions,
+            reduction=red,
+            sampled=pct_samples,
         )
-    return CheckResult(ok=True, bound=bound, verdict="ok", explored=len(seen))
+    return CheckResult(
+        ok=True,
+        bound=bound,
+        verdict="ok",
+        explored=len(seen),
+        transitions=transitions,
+        reduction=red,
+    )
+
+
+def _pct(root, moves, model, threads: int, samples: int, seed: int, depth: int = 3):
+    """PCT sampling: random thread priorities with ``depth-1`` random priority drops.
+
+    Returns a violating trace or None. Random and bounded, so None proves nothing.
+    """
+    rng = random.Random(seed)
+    limit = 400
+    for _ in range(max(0, samples)):
+        prio = list(range(threads))
+        rng.shuffle(prio)
+        drops = {rng.randrange(1, 60) for _ in range(depth - 1)}
+        node, trace = root, []
+        for step_no in range(limit):
+            options = list(moves(node))
+            if not options:
+                break
+            ops = [o for o in options if o[0]["kind"] == "op"]
+            others = [o for o in options if o[0]["kind"] != "op"]
+            if others and (not ops or rng.random() < 0.1):
+                pick = rng.choice(others)
+            else:
+                pick = max(ops, key=lambda o: prio[o[0]["thread"]])
+                if step_no in drops:
+                    prio[pick[0]["thread"]] = -step_no - 1
+            ev, state, node = pick
+            trace.append({**ev, "state": copy.deepcopy(state)})
+            if not model.invariant(state):
+                return trace
+    return None
