@@ -16,6 +16,7 @@ from .agent import Agent, Lead, PatchSpec, ReproSpec, build_agent
 from .checker import format_schedule
 from .config import Settings
 from .models import Candidate, Finding, ImpactClass, Job, Phase
+from .paths import safe_out_dir, safe_state_subdir
 from .report import write_reports
 from .sandbox import ensure_available
 from .store import Store
@@ -210,7 +211,7 @@ class Orchestrator:
         """
         trace = cand.counterexample.get("trace") if cand.counterexample else None
         if trace:
-            lead = Path(job.repo_path) / ".invariex" / "leads" / f"{cand.id}.trace.json"
+            lead = safe_state_subdir(job.repo_path, "leads") / f"{cand.id}.trace.json"
             lead.parent.mkdir(parents=True, exist_ok=True)
             lead.write_text(json.dumps(trace, indent=2), encoding="utf-8")
             cand.lead_trace_path = str(lead)
@@ -248,4 +249,5 @@ class Orchestrator:
         return verdict.to_dict()
 
     def report(self, job: Job, out_dir: str) -> dict[str, str]:
-        return write_reports(job, out_dir)
+        bases = [job.repo_path, Path(self.settings.db.path).parent, Path.cwd()]
+        return write_reports(job, safe_out_dir(out_dir, bases))

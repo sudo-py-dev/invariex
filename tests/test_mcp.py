@@ -65,7 +65,8 @@ def test_dispatch_languages_lists_all():
     assert "Rust" in out["content"][0]["text"]
 
 
-def test_dispatch_languages_detect(tmp_path):
+def test_dispatch_languages_detect(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVARIEX_ALLOWED_ROOTS", str(tmp_path))
     (tmp_path / "a.go").write_text("package main\n")
     out = dispatch("invariex_languages", {"detect": str(tmp_path)})
     assert "Go" in out["content"][0]["text"]

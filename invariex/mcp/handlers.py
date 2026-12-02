@@ -122,10 +122,15 @@ def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_scan(args: dict[str, Any]) -> dict[str, Any]:
     from ..config import Settings
     from ..orchestrator import Orchestrator
+    from ..paths import PathNotAllowed, safe_repo
 
     repo = args.get("repo")
     if not repo:
         return _text("missing required argument: repo", is_error=True)
+    try:
+        repo = str(safe_repo(repo))
+    except PathNotAllowed as e:
+        return _text(f"refused: {e}", is_error=True)
     orch = Orchestrator(settings=Settings.from_env())
     job = orch.create_job(
         repo_path=repo,
@@ -162,9 +167,14 @@ def _tool_report(args: dict[str, Any]) -> dict[str, Any]:
 
 def _tool_languages(args: dict[str, Any]) -> dict[str, Any]:
     from ..languages import all_languages, detect_languages
+    from ..paths import PathNotAllowed, safe_repo
 
     detect = args.get("detect")
     if detect:
+        try:
+            detect = str(safe_repo(detect))
+        except PathNotAllowed as e:
+            return _text(f"refused: {e}", is_error=True)
         found = detect_languages(detect)
         if not found:
             return _text(f"no recognized source files found in {detect}")
