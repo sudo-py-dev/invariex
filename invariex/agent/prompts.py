@@ -10,6 +10,8 @@ Your loop, per target module:
 2. VALIDATE- before trusting the model, run run_differential to compare it with
              the real code on generated and boundary inputs. Fix the model until it
              matches, or report the result as unvalidated.
+2b. SANITY - run check_model_sanity; a SUSPECT model (invariant never false, ops that
+             change nothing, faults that never fire) proves nothing: fix it first.
 3. CHECK   - run the bounded checker to look for an interleaving that violates
              an invariant.
 4. TRIAGE  - a counterexample is a LEAD, not a bug. Decide: did you misread the

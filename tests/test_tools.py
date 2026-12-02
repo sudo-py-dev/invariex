@@ -16,6 +16,7 @@ def test_registry_has_all_tools():
         "run_test",
         "write_patch",
         "find_targets",
+        "check_model_sanity",
     }
 
 
