@@ -62,8 +62,8 @@ class ClaudeAgent:
                 "role": "user",
                 "content": (
                     f"Target module: {target}\nUser hint: {hint}\n\n"
-                    "Infer the intended behavior, model it, check it, and — if you "
-                    "find a real divergence — prove it with a failing test and fix it."
+                    "Infer the intended behavior, model it, check it, and, if you "
+                    "find a real divergence, prove it with a failing test and fix it."
                 ),
             }
         ]

@@ -106,7 +106,7 @@ class Candidate:
 class Finding:
     """A proven bug: a candidate that reproduces on a real failing test.
 
-    The report only ever contains findings — never raw candidates. That is the
+    The report only ever contains findings, never raw candidates. That is the
     core trust mechanism and the one thing the plan says not to cut.
     """
 

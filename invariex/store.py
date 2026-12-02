@@ -5,8 +5,8 @@ This is deliberately simple: scans are long-running loops with retries, and the
 store only needs to let us stop and resume, not run analytical queries.
 
 The backend is libSQL (Turso). Its Python driver is sqlite3-compatible, so the
-same code serves a local file, a remote Turso database, or an embedded replica
-— the choice is made by :class:`invariex.config.DbConfig`.
+same code serves a local file, a remote Turso database, or an embedded replica, and
+the choice is made by :class:`invariex.config.DbConfig`.
 """
 
 from __future__ import annotations

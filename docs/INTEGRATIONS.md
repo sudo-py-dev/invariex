@@ -31,9 +31,9 @@ python -m invariex.mcp
 
 Optional environment variables (see `invariex/config.py`):
 
-- `ANTHROPIC_API_KEY` — enables the real Claude agent for `invariex_scan` (otherwise
+- `ANTHROPIC_API_KEY` - enables the real Claude agent for `invariex_scan` (otherwise
   `invariex_scan` runs the offline dry-run agent and needs a `spec`).
-- `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` — store jobs in a remote Turso
+- `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` - store jobs in a remote Turso
   database instead of a local file. Add `INVARIEX_DB_SYNC=1` for an embedded replica.
 
 ---
@@ -101,7 +101,7 @@ args = ["--from", "git+https://github.com/sudo-py-dev/invariex", "invariex-mcp"]
 
 ## Windsurf / Cline / Zed and other MCP clients
 
-They all take the same shape — a `command` + `args` that start a stdio MCP
+They all take the same shape, a `command` + `args` that start a stdio MCP
 server. Use:
 
 ```json
@@ -140,7 +140,7 @@ print(rpc("tools/call", {"name": "invariex_check", "arguments": {"spec": "toctou
 ```
 
 Expose `rpc("tools/call", ...)` as a function/tool to your bot and it can drive
-`invariex` directly — the same tools Claude Code and Cursor see.
+`invariex` directly, the same tools Claude Code and Cursor see.
 
 ## Verifying a connection by hand
 

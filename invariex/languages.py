@@ -5,11 +5,11 @@ Invariex is **language-agnostic at its core**. The bounded checker
 source text, so *any* language with shared-state concurrency can be modeled and
 checked. What differs per language is two things:
 
-1. **Model bridge** — how intended behavior / code is turned into a model. For
+1. **Model bridge** - how intended behavior / code is turned into a model. For
    some languages there is a source-to-model lowering (e.g. Rust via
    Charon/Aeneas); for every other language the agent writes the state-machine
    model directly from the code (always available).
-2. **Repro backend** — the harness used to turn a counterexample into a real
+2. **Repro backend** - the harness used to turn a counterexample into a real
    failing test (the prove-it gate). Each language has idiomatic tools; where
    none is wired, a generic thread/async harness is used.
 

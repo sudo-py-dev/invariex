@@ -1,4 +1,4 @@
-"""MCP tool definitions and their dispatch — pure and unit-testable.
+"""MCP tool definitions and their dispatch, pure and unit-testable.
 
 These functions contain no I/O transport: :mod:`invariex.mcp.server` wires them to
 stdio. Each tool returns MCP ``tools/call`` content: a list of content blocks
@@ -134,7 +134,7 @@ def _tool_scan(args: dict[str, Any]) -> dict[str, Any]:
     )
     orch.run(job, spec_module=args.get("spec"))
     lines = [
-        f"job {job.id} — status {job.status}",
+        f"job {job.id} - status {job.status}",
         f"candidates: {len(job.candidates)}  proven findings: {len(job.findings)}",
     ]
     for f in job.findings:

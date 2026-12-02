@@ -1,7 +1,7 @@
 """The LLM agent: a compiler-in-the-loop tool-use agent backed by Claude.
 
-The agent reads code, writes a formal model, drives the checker, and — on a
-counterexample — writes a reproduction test and a fix. Two implementations
+The agent reads code, writes a formal model, drives the checker, and, on a
+counterexample, writes a reproduction test and a fix. Two implementations
 share one protocol:
 
 * :class:`~invariex.agent.claude.ClaudeAgent` drives the real Anthropic tool-use loop.

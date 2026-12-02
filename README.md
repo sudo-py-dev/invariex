@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>A neurosymbolic bug hunter — it proves the bug before it reports it.</b>
+  <b>A neurosymbolic bug hunter: it proves the bug before it reports it.</b>
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@ invariant, and then **proves every finding with a real failing test** before it
 reaches the report. **No test, no finding.**
 
 It targets the bugs that slip past linters and unit tests: concurrency and
-distributed-systems defects — data races, thread-safety violations, check-then-act
+distributed-systems defects: data races, thread-safety violations, check-then-act
 (TOCTOU) races, lease/consensus mistakes, lost updates, and double-charge bugs.
 
 ```text
@@ -37,11 +37,11 @@ intent  →  check  →  triage  →  prove  →  fix
 <tr><td width="50%" valign="top">
 
 ### ✦ Why it's different
-- **Proof, not suspicion** — the report only contains bugs with a failing repro test.
-- **Honest bounds** — every finding states its checked bound; never a false "proven everywhere".
-- **Language-agnostic core** — reasons over an abstract interleaving model, not source text.
-- **Driveable anywhere** — CLI, MCP server, or importable library.
-- **Resumable** — job state in libSQL/Turso (local, remote, or embedded replica).
+- **Proof, not suspicion** - the report only contains bugs with a failing repro test.
+- **Honest bounds** - every finding states its checked bound; never a false "proven everywhere".
+- **Language-agnostic core** - reasons over an abstract interleaving model, not source text.
+- **Driveable anywhere** - CLI, MCP server, or importable library.
+- **Resumable** - job state in libSQL/Turso (local, remote, or embedded replica).
 
 </td><td width="50%" valign="top">
 
@@ -75,7 +75,7 @@ uv sync                       # create the env + install dependencies
 uv run invariex check toctou  # bounded-check a built-in example (no API key)
 ```
 
-You'll see a concrete counterexample schedule — the exact interleaving that
+You'll see a concrete counterexample schedule, the exact interleaving that
 breaks the invariant.
 
 ## 👤 For users
@@ -86,7 +86,7 @@ uv run invariex check <spec>          # bounded-check one spec
 uv run invariex languages             # supported languages + repro backends
 uv run invariex languages --detect .  # detect a repo's languages
 
-# Scan a repo (offline example — uses a built-in model):
+# Scan a repo (offline example, uses a built-in model):
 uv run invariex scan . --hint "double charge on lease revoke" \
      --spec invariex.specs.lease_double_charge --out .invariex/out
 
@@ -100,7 +100,7 @@ checks the given `--spec`, so the whole pipeline runs with no network.
 
 ### Connect it to your AI agent
 
-Invariex is an MCP server — plug it into Claude Code, Cursor, and others:
+Invariex is an MCP server: plug it into Claude Code, Cursor, and others:
 
 ```bash
 claude mcp add invariex -- invariex mcp
@@ -143,7 +143,7 @@ will fail by design).
 
 ### Storage (Turso / libSQL)
 
-Job state lives in libSQL. Three modes, chosen by environment — no code change:
+Job state lives in libSQL. Three modes, chosen by environment, no code change:
 
 | Mode | How |
 |---|---|
@@ -162,12 +162,12 @@ uv run pytest
 
 **How it works**
 
-1. **Intent** — write the code's intended behavior as a state-machine model with invariants.
-2. **Validate the model** — `run_differential` runs the model and the real code side by side on seeded random + boundary inputs (Python callable, or any language via a JSON-list stdin/stdout command) and reports every disagreement. Findings state `validated`, `mismatch` or `unvalidated`; a zero-mismatch run is evidence on the sampled inputs, not a proof.
-3. **Check** — bounded model checking: depth-first search over (thread positions, state), visiting each distinct point once, *up to a size limit*; returns the first invariant violation as a trace. If the state budget runs out first the result is `INCONCLUSIVE` (`exhausted=False`), never a clean pass.
-4. **Triage** — a counterexample is a *lead*, not a bug (misread → revise the model; real → candidate). Every distinct counterexample per target is kept and triaged on its own (up to `INVARIEX_MAX_LEADS`, default 5); each model revision is logged with its reason and counts against a budget (`INVARIEX_MAX_REVISIONS`, default 5), after which the agent must stop and report.
-5. **Prove** — write a deterministic test that reproduces it. No test, no finding: the orchestrator re-runs the reproduction command itself (3 runs by default, `INVARIEX_REPRO_RUNS`) and accepts it only if it fails identically every time on the unmodified code. A model-only counterexample is listed as an unproven lead, never a finding.
-6. **Fix** — propose a minimal patch. The orchestrator applies it to a throwaway copy of the repo (your tree is never touched), rejects it if it edits the reproduction test, and requires the reproduction to flip from fail to pass (and the fixed model to pass the check, if given). Only a verified patch is attached to the finding; otherwise the report says the fix is unverified.
+1. **Intent** - write the code's intended behavior as a state-machine model with invariants.
+2. **Validate the model** - `run_differential` runs the model and the real code side by side on seeded random + boundary inputs (Python callable, or any language via a JSON-list stdin/stdout command) and reports every disagreement. Findings state `validated`, `mismatch` or `unvalidated`; a zero-mismatch run is evidence on the sampled inputs, not a proof.
+3. **Check** - bounded model checking: depth-first search over (thread positions, state), visiting each distinct point once, *up to a size limit*; returns the first invariant violation as a trace. If the state budget runs out first the result is `INCONCLUSIVE` (`exhausted=False`), never a clean pass.
+4. **Triage** - a counterexample is a *lead*, not a bug (misread → revise the model; real → candidate). Every distinct counterexample per target is kept and triaged on its own (up to `INVARIEX_MAX_LEADS`, default 5); each model revision is logged with its reason and counts against a budget (`INVARIEX_MAX_REVISIONS`, default 5), after which the agent must stop and report.
+5. **Prove** - write a deterministic test that reproduces it. No test, no finding: the orchestrator re-runs the reproduction command itself (3 runs by default, `INVARIEX_REPRO_RUNS`) and accepts it only if it fails identically every time on the unmodified code. A model-only counterexample is listed as an unproven lead, never a finding.
+6. **Fix** - propose a minimal patch. The orchestrator applies it to a throwaway copy of the repo (your tree is never touched), rejects it if it edits the reproduction test, and requires the reproduction to flip from fail to pass (and the fixed model to pass the check, if given). Only a verified patch is attached to the finding; otherwise the report says the fix is unverified.
 
 **Writing a model.** A `ConcurrencyModel` is a state dict, a list of ops and an invariant. Beyond identical threads it supports `programs` (a different op list per thread), `faults` (environment events such as a dropped message, disk error or leader change that may fire between any two steps, each at most `limit` times), `max_crashes` with `recovery` and `on_crash` (a thread halts at any point, then runs the recovery program), and ops that return `(state, goto)` for retry loops and early exits. Built-in examples of failure-path bugs: `fsync_retry`, `stale_leader_revoke`, `crash_recovery_lock`.
 

@@ -2,7 +2,7 @@
 
 Implements just enough of the Model Context Protocol (JSON-RPC 2.0, one JSON
 object per line on stdin/stdout) to expose invariex's tools to MCP clients such as
-Claude Code, Claude Desktop, Cursor, and other agent runtimes — with no
+Claude Code, Claude Desktop, Cursor, and other agent runtimes, with no
 third-party packages, so `uvx` / `pipx` can run it anywhere.
 
 Methods: ``initialize``, ``notifications/initialized``, ``tools/list``,

@@ -3,7 +3,7 @@
 The design doc is explicit that "proof for all interleavings" is oversold:
 this is exhaustive *within a size limit*, not an unbounded proof. The checker
 enumerates every interleaving of a few threads over a few operations and
-reports the first one that violates an invariant, as a concrete trace — the
+reports the first one that violates an invariant, as a concrete trace, the
 "lead" the agent must then turn into a real failing test.
 
 A concurrency model is expressed as a small state machine:
