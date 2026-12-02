@@ -74,6 +74,7 @@ def job_to_dict(job: Job) -> dict[str, Any]:
         "created_at": job.created_at,
         "candidates": [candidate_to_dict(c) for c in job.candidates],
         "findings": [f.to_dict() for f in job.findings],
+        "warnings": job.warnings,
     }
 
 
@@ -92,4 +93,5 @@ def job_from_dict(d: dict[str, Any]) -> Job:
         findings=[finding_from_dict(f) for f in d.get("findings", [])],
         created_at=d["created_at"],
         status=d["status"],
+        warnings=d.get("warnings", []),
     )
