@@ -16,6 +16,7 @@ def test_registry_has_all_tools():
         "run_http_race",
         "run_with_faults",
         "run_stress",
+        "run_simulation",
         "run_isolation",
         "write_test",
         "run_test",
