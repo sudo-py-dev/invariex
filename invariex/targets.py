@@ -248,8 +248,15 @@ def _looks_like_comment(raw: str) -> bool:
     )
 
 
-def find_targets(repo: str, limit: int = 10, include_tests: bool = False) -> list[Target]:
-    """Rank the repo's files by concurrency risk, strongest first."""
+def find_targets(
+    repo: str, limit: int = 10, include_tests: bool = False, history: bool = True
+) -> list[Target]:
+    """Rank the repo's files by concurrency risk, strongest first.
+
+    With ``history`` (default) and a git repo, files touched by past race, deadlock, flaky,
+    lock, retry or idempotency fixes, their siblings with the same signals, and modules with a
+    skipped or flaky test rank higher (see history.apply_history).
+    """
     base = Path(repo).resolve()
     found: list[Target] = []
     docs: list[Target] = []
@@ -266,6 +273,10 @@ def find_targets(repo: str, limit: int = 10, include_tests: bool = False) -> lis
             found.append(t)
         elif t.intents:
             docs.append(t)  # test names still inform intent
+    if history:
+        from .history import apply_history
+
+        apply_history(repo, found, Hit)
     found.sort(key=lambda t: (-t.score, t.path))
     top = found[:limit]
     _attach_related_intent(top, docs)
