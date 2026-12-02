@@ -175,7 +175,9 @@ def test_bwrap_seccomp_blocks_dangerous_syscalls(repo):
     if supported_arch() is None:
         pytest.skip("no seccomp filter for this architecture")
     r = run_sandboxed([PY, "-c", _PROBE_SYSCALLS], repo, BW)
-    got = eval(r.stdout.strip() or "{}")  # noqa: S307 (our own child output)
+    import ast
+
+    got = ast.literal_eval(r.stdout.strip() or "{}")
     assert got and all(v == 1 for v in got.values()), r.output  # EPERM
 
 
