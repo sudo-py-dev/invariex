@@ -6,7 +6,8 @@ A history is a list of transactions in commit order. Each transaction is
 
 Assumptions (stated in every result): the list order is the commit order, so it gives
 each key's version order unless ``version_order`` ({key: [values oldest first]}) is
-given; every value written to a key is distinct (use the writer's id); a read returns a value some transaction wrote, or None for the initial state.
+given; every value written to a key is distinct (use the writer's id); a read returns a
+value some transaction wrote, or None for the initial state.
 
 Dependency edges, for each key: ``ww`` from a version's writer to the next version's
 writer, ``wr`` from a version's writer to a reader of it, ``rw`` (anti-dependency) from a
