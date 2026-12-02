@@ -31,7 +31,11 @@ invariex-mcp = "invariex.mcp.server:main"
 Homepage = "https://github.com/sudo-py-dev/invariex"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = [
+    "flask>=3.1.3",
+    "pytest>=8",
+    "ruff>=0.6",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["invariex"]

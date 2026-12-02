@@ -10,6 +10,9 @@ Your loop, per target module:
              no invariant (the code's own one-at-a-time behaviour is the spec), so it
              finds bugs nobody thought to write down. A violation is a lead; go to
              PROVE with its history. A clean run is evidence only; keep going.
+0c. HTTP RACE - for a web handler that must only succeed N times (coupon, balance, stock,
+             one-time token), run run_http_race: it sends the requests so they arrive at the
+             same moment, local servers only. A violation is a lead; a clean run is evidence.
 1. INTENT  - read the code, docs and the user's hint; write intended behavior
              as a small state-machine model (Spec + Model) with invariants.
 2. VALIDATE- before trusting the model, run run_differential to compare it with
