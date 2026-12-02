@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-from invariex.agent import InvestigationResult, ReproSpec
+from invariex.agent import InvestigationResult, PatchSpec, ReproSpec
 from invariex.models import ImpactClass, Severity
 from invariex.orchestrator import Orchestrator, classify_impact
 from invariex.report import to_markdown
@@ -32,13 +32,17 @@ def _ce():
 
 
 class _FakeAgent:
-    def __init__(self, repro=None, validation=None):
+    def __init__(self, repro=None, validation=None, patch=None):
         self._repro = repro
         self._validation = validation
+        self._patch = patch
 
     def investigate(self, target, hint):
         return InvestigationResult(
-            counterexample=_ce(), repro=self._repro, validation=self._validation
+            counterexample=_ce(),
+            repro=self._repro,
+            validation=self._validation,
+            patch=self._patch,
         )
 
 
@@ -138,3 +142,61 @@ def test_mismatch_is_flagged_in_report(store, settings):
     assert "modelling artefact" in to_markdown(job)
     reloaded = store.load(job.id)
     assert reloaded.findings[0].model_validation["mismatch_count"] == 4
+
+
+_CALC_FIX = """--- a/calc.py
++++ b/calc.py
+@@ -1,2 +1,2 @@
+ def add(a, b):
+-    return a - b
++    return a + b
+"""
+
+
+def _calc_repo(store):
+    repo = Path(_repo(store)) / "proj"
+    repo.mkdir(exist_ok=True)
+    (repo / "calc.py").write_text("def add(a, b):\n    return a - b\n")
+    (repo / "check.py").write_text(
+        'from calc import add\nassert add(1, 2) == 3, "AssertionError: wrong"\n'
+    )
+    return repo
+
+
+def test_verified_fix_is_attached_to_the_finding(store, settings):
+    repo = _calc_repo(store)
+    (repo / "fix.patch").write_text(_CALC_FIX)
+    orch = Orchestrator(store=store, settings=settings)
+    job = orch.create_job(repo_path=str(repo), hint="x")
+    cmd = f"{sys.executable} check.py"
+    orch.run(job, agent=_FakeAgent(ReproSpec(cmd, "check.py"), patch=PatchSpec("fix.patch")))
+
+    f = job.findings[0]
+    assert f.fix_verification["status"] == "verified"
+    assert f.patch_path == "fix.patch"
+    assert "verified on a clean copy" in to_markdown(job)
+    assert "a - b" in (repo / "calc.py").read_text()  # the original tree is not patched
+
+
+def test_unverified_fix_is_not_attached(store, settings):
+    repo = _calc_repo(store)
+    (repo / "fix.patch").write_text(_CALC_FIX.replace("a + b", "b - a"))
+    orch = Orchestrator(store=store, settings=settings)
+    job = orch.create_job(repo_path=str(repo), hint="x")
+    cmd = f"{sys.executable} check.py"
+    orch.run(job, agent=_FakeAgent(ReproSpec(cmd, "check.py"), patch=PatchSpec("fix.patch")))
+
+    f = job.findings[0]
+    assert f.fix_verification["status"] == "failed"
+    assert f.patch_path is None
+    assert "NOT verified" in to_markdown(job)
+
+
+def test_finding_without_a_fix_says_so(store, settings):
+    repo = _calc_repo(store)
+    orch = Orchestrator(store=store, settings=settings)
+    job = orch.create_job(repo_path=str(repo), hint="x")
+    orch.run(job, agent=_FakeAgent(ReproSpec(f"{sys.executable} check.py", "check.py")))
+    assert job.findings[0].fix_verification["status"] == "none"
+    assert "not proposed" in to_markdown(job)
+    assert store.load(job.id).findings[0].fix_verification["status"] == "none"

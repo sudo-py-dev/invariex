@@ -42,7 +42,7 @@ def to_markdown(job: Job) -> str:
             f"- **Verified by:** `{f.repro_command}` ({f.repro_runs} identical failing runs)"
             if f.repro_command
             else "- **Verified by:** _(not recorded)_",
-            f"- **Fix:** {'`' + f.patch_path + '`' if f.patch_path else '_not proposed_'}",
+            f"- **Fix:** {_fix_line(f)}",
             "",
             f.description,
             "",
@@ -74,3 +74,19 @@ def _validation_line(v: dict) -> str:
             "with the code, so the check result may be a modelling artefact"
         )
     return "unvalidated: the model was never compared with the real code"
+
+
+def _fix_line(f) -> str:
+    v = f.fix_verification or {}
+    status = v.get("status", "none")
+    if status == "verified":
+        extra = f"; model check: {v['model_check']}" if v.get("model_check") else ""
+        return (
+            f"`{f.patch_path}` verified on a clean copy: the reproduction fails before and "
+            f"passes after ({v.get('repro_runs_passing', 0)} runs){extra}"
+        )
+    if status == "failed":
+        return f"proposed but NOT verified: {v.get('reason', '')}"
+    if status == "unverified":
+        return f"proposed, could not be verified: {v.get('reason', '')}"
+    return "_not proposed_"
