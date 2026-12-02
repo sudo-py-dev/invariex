@@ -92,6 +92,10 @@ class RunHttpRace(Tool):
                 "description": "Optional linearizability harness (init/step spec, generate).",
             },
             "timeout": {"type": "number", "description": "Seconds to wait per round (default 10)."},
+            "startup_timeout": {
+                "type": "number",
+                "description": "Seconds to wait for the server to listen (default 30).",
+            },
             "workdir": {"type": "string", "description": "Repo-relative cwd (default '.')."},
         },
         "required": ["requests"],
@@ -110,6 +114,7 @@ class RunHttpRace(Tool):
         max_success: dict[str, Any] | None = None,
         module: str | None = None,
         timeout: float = 10.0,
+        startup_timeout: float = 30.0,
         workdir: str = ".",
     ) -> ToolResult:
         from .fs import _resolve
@@ -124,6 +129,7 @@ class RunHttpRace(Tool):
             "state_checks": state_checks,
             "max_success": max_success,
             "timeout": timeout,
+            "startup_timeout": startup_timeout,
         }
         if server_command:
             cfg["server_command"] = server_command

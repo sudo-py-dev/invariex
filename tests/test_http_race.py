@@ -1,4 +1,5 @@
 import json
+import shlex
 import sys
 import threading
 import time
@@ -71,7 +72,7 @@ app.run(host="127.0.0.1", port=int(sys.argv[1]), threaded=True)
 
 def _app(tmp_path, locked):
     (tmp_path / "app.py").write_text(_APP.format(locked=locked))
-    return f"{sys.executable} app.py {{port}}"
+    return f"{shlex.quote(sys.executable)} app.py {{port}}"
 
 
 REDEEM = [{"method": "POST", "path": "/redeem", "count": 8}]
@@ -84,6 +85,7 @@ def _run(tmp_path, locked, **kw):
         "server_command": _app(tmp_path, locked),
         "reset": RESET,
         "rounds": 5,
+        "startup_timeout": 90,
         **kw,
     }
     return registry["run_http_race"](str(tmp_path)).run(**args)
@@ -288,7 +290,7 @@ def test_server_that_exits_is_unvalidated(tmp_path):
     (tmp_path / "bye.py").write_text("import sys; print('boom'); sys.exit(3)")
     res = registry["run_http_race"](str(tmp_path)).run(
         requests=[{"path": "/"}],
-        server_command=f"{sys.executable} bye.py",
+        server_command=f"{shlex.quote(sys.executable)} bye.py",
         max_success={"max": 1},
     )
     assert res.ok and res.data["status"] == "unvalidated" and "exited early" in res.content

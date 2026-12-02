@@ -472,11 +472,15 @@ def serve_and_run(cfg: dict[str, Any]) -> dict[str, Any]:
     log = tempfile.TemporaryFile()
     env = {**os.environ, "PORT": str(port)}
     proc = subprocess.Popen(
-        argv, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True
+        argv,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        env=env,
+        start_new_session=hasattr(os, "killpg"),
     )
     try:
         addr = local_address(cfg.get("host", "127.0.0.1"))
-        deadline = time.monotonic() + float(cfg.get("startup_timeout", 15))
+        deadline = time.monotonic() + float(cfg.get("startup_timeout", 30))
         while True:
             if proc.poll() is not None:
                 log.seek(0)
@@ -500,7 +504,10 @@ def serve_and_run(cfg: dict[str, Any]) -> dict[str, Any]:
         return run_rounds(cfg)
     finally:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
         except (OSError, ProcessLookupError):
             pass
         proc.wait()
