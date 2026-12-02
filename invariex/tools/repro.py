@@ -83,6 +83,12 @@ class RunTest(Tool):
             return ToolResult(False, f"refusing to run tests: {e}", {"sandbox_unavailable": True})
         if proc.timed_out:
             return ToolResult(False, f"test timed out after {timeout}s", {"timeout": True})
+        if why := proc.resource_killed:
+            return ToolResult(
+                False,
+                f"test was killed: it {why}. That is not a reproduction; make the test smaller.",
+                {"resource_killed": why},
+            )
         passed = proc.returncode == 0
         tail = proc.output[-4000:]
         return ToolResult(
@@ -186,6 +192,9 @@ def verify_repro(
             return ReproVerdict(False, f"refusing to run untrusted code: {e}", results)
         if proc.timed_out:
             return ReproVerdict(False, f"run {i + 1} timed out after {timeout}s", results)
+        if why := proc.resource_killed:
+            # The sandbox killed it, not the bug: a budget overrun proves nothing.
+            return ReproVerdict(False, f"run {i + 1} {why}", results)
         if PLACEHOLDER_MARKER in proc.output:
             return ReproVerdict(
                 False, "the test still contains the unfinished scaffold placeholder", results
@@ -288,6 +297,8 @@ def verify_fix(
                 return FixVerdict("unverified", f"refusing to run untrusted code: {e}")
             if run.timed_out:
                 return FixVerdict("failed", f"run {i + 1} after the patch timed out")
+            if why := run.resource_killed:
+                return FixVerdict("failed", f"run {i + 1} after the patch {why}")
             if run.returncode != 0:
                 tail = run.output.strip()[-300:]
                 return FixVerdict("failed", f"repro still fails after the patch: {tail}")
