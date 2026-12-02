@@ -57,7 +57,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    from .checker import check
+    from .checker import check, format_schedule
     from .specs import load_model
 
     try:
@@ -72,7 +72,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if res.ok:
         print(f"OK: no violation in {res.explored} states ({res.bound})")
         return 0
-    steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in res.trace)
+    steps = format_schedule(res.trace)
     print(f"COUNTEREXAMPLE ({res.violated}) within {res.bound}")
     print(f"  schedule: {steps}")
     return 1

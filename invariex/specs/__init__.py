@@ -19,6 +19,9 @@ BUILTIN_SPECS: dict[str, str] = {
     "lease_double_charge": "invariex.specs.lease_double_charge",
     "toctou": "invariex.specs.toctou",
     "bank_overdraft": "invariex.specs.bank_overdraft",
+    "fsync_retry": "invariex.specs.fsync_retry",
+    "stale_leader_revoke": "invariex.specs.stale_leader_revoke",
+    "crash_recovery_lock": "invariex.specs.crash_recovery_lock",
 }
 
 
