@@ -119,11 +119,17 @@ class RunCheck(Tool):
             return ToolResult(False, f"cannot load ConcurrencyModel from {spec_module}: {e}")
         result = check(model, max_threads=max_threads)
         if result.ok:
+            verdict = "OK" if result.exhausted else "INCONCLUSIVE (search did not finish)"
             return ToolResult(
                 True,
-                f"OK: no invariant violation in {result.explored} interleavings "
+                f"{verdict}: no invariant violation in {result.explored} states "
                 f"(bound: {result.bound}).",
-                {"ok": True, "bound": result.bound, "explored": result.explored},
+                {
+                    "ok": True,
+                    "bound": result.bound,
+                    "explored": result.explored,
+                    "exhausted": result.exhausted,
+                },
             )
         steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in result.trace)
         return ToolResult(

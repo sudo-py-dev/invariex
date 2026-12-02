@@ -109,7 +109,12 @@ def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
         return _text(f"cannot load spec '{spec}': {e}", is_error=True)
     res = check(model, max_threads=args.get("max_threads"))
     if res.ok:
-        return _text(f"OK: no invariant violation in {res.explored} interleavings ({res.bound}).")
+        if not res.exhausted:
+            return _text(
+                f"INCONCLUSIVE: no violation in {res.explored} states ({res.bound}); "
+                "the search did not finish, so this is not a clean result."
+            )
+        return _text(f"OK: no invariant violation in {res.explored} states ({res.bound}).")
     steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in res.trace)
     return _text(f"COUNTEREXAMPLE ({res.violated}) within {res.bound}\n  schedule: {steps}")
 
