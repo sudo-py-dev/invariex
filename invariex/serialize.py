@@ -29,6 +29,10 @@ def candidate_from_dict(d: dict[str, Any]) -> Candidate:
         patch_path=d.get("patch_path"),
         impact=ImpactClass(d.get("impact", "other")),
         reachable_from_public_api=d.get("reachable_from_public_api", False),
+        repro_command=d.get("repro_command", ""),
+        repro_runs=d.get("repro_runs", 0),
+        lead_trace_path=d.get("lead_trace_path"),
+        proof_note=d.get("proof_note", ""),
     )
 
 
@@ -44,6 +48,8 @@ def finding_from_dict(d: dict[str, Any]) -> Finding:
         bound=d["bound"],
         source_file=d.get("source_file", ""),
         source_line=d.get("source_line", 1),
+        repro_command=d.get("repro_command", ""),
+        repro_runs=d.get("repro_runs", 0),
     )
 
 

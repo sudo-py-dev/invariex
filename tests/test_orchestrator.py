@@ -1,7 +1,10 @@
+import sys
 from pathlib import Path
 
+from invariex.agent import InvestigationResult, ReproSpec
 from invariex.models import ImpactClass, Severity
 from invariex.orchestrator import Orchestrator, classify_impact
+from invariex.report import to_markdown
 
 
 def test_severity_formula():
@@ -19,16 +22,63 @@ def test_classify_impact_keywords():
     assert classify_impact("weird thing", "") is ImpactClass.OTHER
 
 
-def test_end_to_end_dry_run(store, settings):
+def _ce():
+    return {
+        "ok": False,
+        "bound": "N<=2 threads, K<=2 ops/thread",
+        "violated": "double charge",
+        "trace": [{"thread": 0, "op": "a", "state": {}}, {"thread": 1, "op": "b", "state": {}}],
+    }
+
+
+class _FakeAgent:
+    def __init__(self, repro=None):
+        self._repro = repro
+
+    def investigate(self, target, hint):
+        return InvestigationResult(counterexample=_ce(), repro=self._repro)
+
+
+def _repo(store):
+    return str(Path(store.config.path).parent)
+
+
+def test_model_only_counterexample_is_a_lead_not_a_finding(store, settings):
     orch = Orchestrator(store=store, settings=settings)
-    job = orch.create_job(repo_path=str(Path(store.config.path).parent), hint="double charge")
+    job = orch.create_job(repo_path=_repo(store), hint="double charge")
     orch.run(job, spec_module="invariex.specs.lease_double_charge")
 
     assert job.status == "done"
-    assert job.findings, "a bounded counterexample with a trace must yield a finding"
+    assert job.findings == [], "a trace replay is not a proof"
+    cand = job.candidates[0]
+    assert cand.proven is False
+    assert "no reproduction test" in cand.proof_note
+    assert Path(cand.lead_trace_path).exists()
+    assert "Unproven leads" in to_markdown(job)
+
+
+def test_verified_repro_becomes_a_finding(store, settings):
+    orch = Orchestrator(store=store, settings=settings)
+    job = orch.create_job(repo_path=_repo(store), hint="double charge")
+    cmd = f"{sys.executable} -c 'raise SystemExit(\"AssertionError: charged twice\")'"
+    orch.run(job, agent=_FakeAgent(ReproSpec(cmd, "tests/test_repro.py")))
+
+    assert len(job.findings) == 1
     f = job.findings[0]
     assert f.impact is ImpactClass.DOUBLE_CHARGE
-    assert Path(f.repro_test_path).exists()
+    assert f.repro_command == cmd
+    assert f.repro_runs == settings.repro_runs
+    assert job.candidates[0].reachable_from_public_api is False
+
+
+def test_agent_claim_of_failing_test_is_not_trusted(store, settings):
+    orch = Orchestrator(store=store, settings=settings)
+    job = orch.create_job(repo_path=_repo(store), hint="x")
+    cmd = f"{sys.executable} -c 'pass'"  # the agent says it fails; it passes
+    orch.run(job, agent=_FakeAgent(ReproSpec(cmd)))
+
+    assert job.findings == []
+    assert "passed" in job.candidates[0].proof_note
 
 
 def test_no_spec_yields_no_findings(store, settings):
@@ -47,7 +97,8 @@ def test_resume_from_store(store, settings):
     reloaded = store.load(job.id)
     assert reloaded is not None
     assert reloaded.status == "done"
-    assert len(reloaded.findings) == len(job.findings) == 1
+    assert len(reloaded.candidates) == len(job.candidates) == 1
+    assert reloaded.candidates[0].lead_trace_path == job.candidates[0].lead_trace_path
 
 
 def test_create_job_uses_settings_model(store, settings):

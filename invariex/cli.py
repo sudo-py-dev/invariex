@@ -45,7 +45,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     orch.run(job, spec_module=args.spec)
     paths = orch.report(job, args.out)
     print(f"status: {job.status}")
-    print(f"candidates: {len(job.candidates)}  proven findings: {len(job.findings)}")
+    leads = sum(1 for c in job.candidates if c.counterexample and not c.proven)
+    print(
+        f"candidates: {len(job.candidates)}  proven findings: {len(job.findings)}"
+        f"  unproven leads: {leads}"
+    )
     for f in job.findings:
         print(f"  [{f.severity.value}] {f.target}: {f.description[:80]}")
     print(f"reports: {paths['markdown']} , {paths['sarif']}")
