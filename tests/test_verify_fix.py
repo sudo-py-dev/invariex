@@ -92,9 +92,9 @@ def test_missing_runner_is_unverified(repo):
     assert v.status == "unverified"
 
 
-def test_fixed_model_must_pass_the_check(repo, monkeypatch, tmp_path):
-    mods = tmp_path / "mods"
-    mods.mkdir()
+def test_fixed_model_must_pass_the_check(repo):
+    # The fixed model lives in the repo: it is loaded from the patched copy, in the sandbox.
+    mods = repo
     (mods / "fixed_ok.py").write_text(
         "from invariex.checker import ConcurrencyModel\n"
         "MODEL = ConcurrencyModel('ok', {'n': 0}, [('a', lambda s, t: s)], lambda s: True)\n"
@@ -103,7 +103,6 @@ def test_fixed_model_must_pass_the_check(repo, monkeypatch, tmp_path):
         "from invariex.checker import ConcurrencyModel\n"
         "MODEL = ConcurrencyModel('bad', {'n': 0}, [('a', lambda s, t: s)], lambda s: False)\n"
     )
-    monkeypatch.syspath_prepend(str(mods))
     ok = verify_fix(str(repo), _patch(repo, FIX), CMD, "check.py", fixed_spec_module="fixed_ok")
     assert ok.status == "verified" and "model_check" in ok.details
     bad = verify_fix(str(repo), _patch(repo, FIX), CMD, "check.py", fixed_spec_module="fixed_bad")

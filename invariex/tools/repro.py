@@ -14,10 +14,10 @@ import re
 import shlex
 import shutil
 import subprocess
-import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ..sandbox import SandboxPolicy, SandboxUnavailable, copy_tree, run_sandboxed
 from .base import Tool, ToolResult, register
 from .fs import _resolve
 
@@ -75,21 +75,15 @@ class RunTest(Tool):
                 f"test runner '{prog}' not installed; cannot execute '{command}'.",
                 {"runner_available": False, "command": command},
             )
+        policy = replace(self.policy, timeout=timeout)
         try:
-            proc = subprocess.run(
-                command,
-                shell=True,
-                cwd=self.workdir,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
+            proc = run_sandboxed(["sh", "-c", command], self.workdir, policy)
+        except SandboxUnavailable as e:
+            return ToolResult(False, f"refusing to run tests: {e}", {"sandbox_unavailable": True})
+        if proc.timed_out:
             return ToolResult(False, f"test timed out after {timeout}s", {"timeout": True})
-        except OSError as e:
-            return ToolResult(False, f"cannot run tests: {e}")
         passed = proc.returncode == 0
-        tail = (proc.stdout + proc.stderr)[-4000:]
+        tail = proc.output[-4000:]
         return ToolResult(
             True,
             f"{'PASS' if passed else 'FAIL'} (exit {proc.returncode})\n{tail}",
@@ -159,7 +153,13 @@ def _signature(returncode: int, output: str) -> str:
     return f"{returncode}:{pick}"
 
 
-def verify_repro(workdir: str, command: str, runs: int = 3, timeout: int = 300) -> ReproVerdict:
+def verify_repro(
+    workdir: str,
+    command: str,
+    runs: int = 3,
+    timeout: int = 300,
+    policy: SandboxPolicy | None = None,
+) -> ReproVerdict:
     """The prove-it gate: the command must fail, identically, on every run.
 
     A reproduction counts only if it fails on the current (unmodified) code, the
@@ -175,16 +175,16 @@ def verify_repro(workdir: str, command: str, runs: int = 3, timeout: int = 300) 
         return ReproVerdict(False, "empty reproduction command")
     if shutil.which(argv[0]) is None:
         return ReproVerdict(False, f"test runner '{argv[0]}' is not installed")
+    policy = replace(policy or SandboxPolicy.from_env(), timeout=timeout)
     results: list[dict] = []
     for i in range(runs):
         try:
-            proc = subprocess.run(
-                argv, cwd=workdir, capture_output=True, text=True, timeout=timeout, check=False
-            )
-        except subprocess.TimeoutExpired:
+            # A fresh throwaway copy per run: nothing one run writes can affect the next.
+            proc = run_sandboxed(argv, workdir, policy)
+        except SandboxUnavailable as e:
+            return ReproVerdict(False, f"refusing to run untrusted code: {e}", results)
+        if proc.timed_out:
             return ReproVerdict(False, f"run {i + 1} timed out after {timeout}s", results)
-        except OSError as e:
-            return ReproVerdict(False, f"cannot run reproduction: {e}", results)
         if proc.returncode == 0:
             return ReproVerdict(
                 False, f"run {i + 1} passed: it does not fail on the current code", results
@@ -193,23 +193,16 @@ def verify_repro(workdir: str, command: str, runs: int = 3, timeout: int = 300) 
             return ReproVerdict(
                 False, f"run {i + 1}: runner error (exit {proc.returncode})", results
             )
-        sig = _signature(proc.returncode, proc.stdout + proc.stderr)
+        sig = _signature(proc.returncode, proc.output)
         results.append({"returncode": proc.returncode, "signature": sig})
     if len({r["signature"] for r in results}) != 1:
         return ReproVerdict(False, "failure differs between runs (non-deterministic)", results)
     return ReproVerdict(True, f"failed identically on {runs} runs", results)
 
 
-_COPY_IGNORE = shutil.ignore_patterns(
-    ".git", ".invariex", "node_modules", "target", ".venv", "venv", "__pycache__", ".tox"
-)
-
-
 def copy_workspace(src: str) -> str:
     """Copy a repo into a fresh temp dir so fixes are tried without touching the original."""
-    dest = tempfile.mkdtemp(prefix="invariex-fix-")
-    shutil.copytree(src, dest, ignore=_COPY_IGNORE, dirs_exist_ok=True)
-    return dest
+    return copy_tree(src)
 
 
 _DIFF_FILE = re.compile(r"^(?:\+\+\+|---) (?:[ab]/)?(\S+)", re.M)
@@ -241,6 +234,7 @@ def verify_fix(
     fixed_spec_module: str = "",
     runs: int = 3,
     timeout: int = 300,
+    policy: SandboxPolicy | None = None,
 ) -> FixVerdict:
     """Apply the patch to a throwaway copy and require the repro to flip fail -> pass.
 
@@ -280,30 +274,33 @@ def verify_fix(
         argv = shlex.split(repro_command)
         if not argv or shutil.which(argv[0]) is None:
             return FixVerdict("unverified", "reproduction runner is not available")
+        policy = replace(policy or SandboxPolicy.from_env(), timeout=timeout)
         for i in range(runs):
             try:
-                run = subprocess.run(
-                    argv, cwd=work, capture_output=True, text=True, timeout=timeout, check=False
-                )
-            except subprocess.TimeoutExpired:
+                # `work` is already a disposable copy; run in it directly (copy=False).
+                run = run_sandboxed(argv, work, policy, copy=False)
+            except SandboxUnavailable as e:
+                return FixVerdict("unverified", f"refusing to run untrusted code: {e}")
+            if run.timed_out:
                 return FixVerdict("failed", f"run {i + 1} after the patch timed out")
             if run.returncode != 0:
-                tail = (run.stdout + run.stderr).strip()[-300:]
+                tail = run.output.strip()[-300:]
                 return FixVerdict("failed", f"repro still fails after the patch: {tail}")
         details: dict = {"repro_runs_passing": runs}
         if fixed_spec_module:
-            from ..checker import check
-            from ..specs import load_model
+            from ..runner import RunnerError, check_module
 
             try:
-                result = check(load_model(fixed_spec_module))
-            except (ImportError, ValueError) as e:
-                return FixVerdict("failed", f"cannot load fixed model: {e}")
-            if not result.ok:
+                result = check_module(fixed_spec_module, work, policy=policy, copy=False)
+            except SandboxUnavailable as e:
+                return FixVerdict("unverified", f"refusing to run untrusted code: {e}")
+            except RunnerError as e:
+                return FixVerdict("failed", f"cannot check the fixed model: {e}")
+            if not result["ok"]:
                 return FixVerdict("failed", "the model check still finds a violation after the fix")
-            if not result.exhausted:
+            if not result["exhausted"]:
                 return FixVerdict("failed", "model check on the fixed model was inconclusive")
-            details["model_check"] = result.bound
+            details["model_check"] = result["bound"]
         return FixVerdict("verified", "repro flips fail to pass on a clean copy", details)
     finally:
         shutil.rmtree(work, ignore_errors=True)
