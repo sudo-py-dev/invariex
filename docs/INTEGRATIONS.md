@@ -1,40 +1,72 @@
-# Connecting invariex to Claude Code, Cursor, Codex, Grok & other agents
+# Connecting invariex to Claude Code, Cursor, Codex & other agents
 
 Invariex ships an **MCP server** (Model Context Protocol) over stdio, so any
-MCP-capable agent can call it as a tool. The server has **no third-party
-dependencies**, so `uvx`/`pipx` can launch it anywhere.
+MCP-capable agent can use it. The server has **no third-party dependencies**, so
+`uvx`/`pipx` can launch it anywhere.
+
+**No API key needed.** Like other MCP servers, invariex does not call an LLM
+itself when it is plugged into an agent: *your* agent's model (Claude in Claude
+Code, whatever model Cursor or Codex runs) drives the hunt through invariex's
+tools. Invariex keeps the parts that must not depend on the model's word: the
+bounded checker, the sandbox, the revision budget, and the prove-it gate that
+re-runs every reproduction itself before anything becomes a finding.
 
 ## What the agent gets
 
-Once connected, the agent sees four tools:
+**Start here** (host-driven hunt, no key):
+
+| Tool | What it does |
+|------|--------------|
+| `invariex_session_start` | Open a hunt on a repo: returns a session id, the riskiest files and the workflow |
+| `invariex_find_targets`, `invariex_read_file`, `invariex_grep` | Read the repo (output fenced as untrusted data) |
+| `invariex_write_file`, `invariex_run_differential`, `invariex_check_model_sanity` | Write a model and validate it against the real code |
+| `invariex_run_check` (+ `invariex_run_tlc`, `invariex_run_z3`, `invariex_write_lean`, `invariex_lean_build`) | Look for an interleaving that breaks an invariant |
+| `invariex_scaffold_repro`, `invariex_write_test`, `invariex_run_test` | Prove a lead with a failing test (sandboxed) |
+| `invariex_write_patch` | Propose a fix; verified fail -> pass on finish |
+| `invariex_log_revision` | Spend one unit of the model-revision budget |
+| `invariex_session_finish` | Server re-runs the repro, verifies the fix, writes SARIF/Markdown/codehawk reports |
+
+Every tool except `invariex_session_start` takes the `session` id.
+
+**Also available:**
 
 | Tool | What it does |
 |------|--------------|
 | `invariex_list_specs` | List the built-in concurrency spec models |
-| `invariex_check` | Bounded-check one spec; returns a counterexample schedule or OK |
-| `invariex_scan` | Scan a repo for concurrency/distributed bugs (proven findings only) |
-| `invariex_report` | Return the Markdown report for a stored scan job |
+| `invariex_check` | Bounded-check one built-in spec; returns a counterexample schedule or OK |
+| `invariex_report` | Return the Markdown report for a stored job |
 | `invariex_languages` | List supported languages/repro backends, or detect a repo's |
+| `invariex_scan` | Autonomous scan that calls the Anthropic API from the server (only with `ANTHROPIC_API_KEY`), or checks a built-in `spec` offline |
+
+The server also sends MCP `instructions` describing this flow, and a **`hunt`
+prompt** (in Claude Code: `/mcp__invariex__hunt`), so you can just say
+*"hunt for races in this repo with invariex"*.
 
 ## The launch command
 
 Everything below runs the same server. Pick whichever matches how you installed it:
 
 ```bash
-# From a source checkout (editable install):
+# Installed on your PATH (uv tool install / pipx install / editable checkout):
 invariex mcp
-# or, without installing, straight from the repo with uv:
+# or, without installing, straight from GitHub with uv:
 uvx --from git+https://github.com/sudo-py-dev/invariex invariex-mcp
 # or module form:
 python -m invariex.mcp
 ```
 
+The server reads repos under its working directory by default (the project the
+client launched it in). To allow other locations, set `INVARIEX_ALLOWED_ROOTS`
+(`:`-separated). Code that runs (models, tests, patches) goes through the
+sandbox; see the README.
+
 Optional environment variables (see `invariex/config.py`):
 
-- `ANTHROPIC_API_KEY` - enables the real Claude agent for `invariex_scan` (otherwise
-  `invariex_scan` runs the offline dry-run agent and needs a `spec`).
+- `INVARIEX_ALLOWED_ROOTS` - extra directories the server may scan.
 - `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` - store jobs in a remote Turso
   database instead of a local file. Add `INVARIEX_DB_SYNC=1` for an embedded replica.
+- `ANTHROPIC_API_KEY` - *optional*, only for the autonomous `invariex_scan` and the
+  CLI `scan`. Not needed for the host-driven tools above.
 
 ---
 
@@ -49,8 +81,23 @@ claude mcp add invariex -s project -- \
 claude mcp add invariex -- invariex mcp
 ```
 
+Or commit a `.mcp.json` at the project root so everyone on the team gets it:
+
+```json
+{
+  "mcpServers": {
+    "invariex": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/sudo-py-dev/invariex", "invariex-mcp"]
+    }
+  }
+}
+```
+
 Then in a session: `/mcp` to confirm it's connected, and ask Claude to
-"check the toctou spec with invariex" or "scan this repo for races."
+"hunt for races in this repo with invariex", or run `/mcp__invariex__hunt`.
+Claude drives the hunt with your existing Claude Code login; no API key.
 
 ## Claude Desktop
 
@@ -63,14 +110,15 @@ Windows: `%APPDATA%\Claude\claude_desktop_config.json`):
   "mcpServers": {
     "invariex": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/sudo-py-dev/invariex", "invariex-mcp"],
-      "env": { "ANTHROPIC_API_KEY": "sk-ant-..." }
+      "args": ["--from", "git+https://github.com/sudo-py-dev/invariex", "invariex-mcp"]
     }
   }
 }
 ```
 
-Restart Claude Desktop; the tools appear under the 🔌 menu.
+Restart Claude Desktop; the tools appear under the 🔌 menu. Claude Desktop starts
+servers outside any project, so add `"env": { "INVARIEX_ALLOWED_ROOTS": "/path/to/code" }`
+to let it scan your repos.
 
 ## Cursor
 
@@ -89,9 +137,37 @@ Create `.cursor/mcp.json` in your project (or the global `~/.cursor/mcp.json`):
 
 Enable it in **Settings → MCP**, then use it from Composer/Agent.
 
+## VS Code (GitHub Copilot agent mode)
+
+Create `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "invariex": { "type": "stdio", "command": "invariex", "args": ["mcp"] }
+  }
+}
+```
+
+## Gemini CLI
+
+Add to `~/.gemini/settings.json` (or `.gemini/settings.json` in the project):
+
+```json
+{
+  "mcpServers": {
+    "invariex": { "command": "invariex", "args": ["mcp"] }
+  }
+}
+```
+
 ## OpenAI Codex CLI
 
-Codex reads `~/.codex/config.toml`:
+```bash
+codex mcp add invariex -- invariex mcp
+```
+
+or edit `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.invariex]
@@ -111,9 +187,9 @@ server. Use:
 or the `uvx --from git+https://github.com/sudo-py-dev/invariex invariex-mcp`
 form if `invariex` is not installed globally.
 
-## Grok / custom bots & LangChain-style agents
+## Custom bots & LangChain-style agents
 
-Grok's app has no MCP slot today, so connect through the server's plain
+Agents without MCP support connect through the server's plain
 JSON-RPC-over-stdio interface (or wrap `invariex` as a function/tool in your agent
 framework). Minimal client:
 
@@ -124,14 +200,18 @@ proc = subprocess.Popen(
     ["invariex", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
 )
 
+
 def rpc(method, params=None, _id=[0]):
     _id[0] += 1
-    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": _id[0],
-                                 "method": method, "params": params or {}}) + "\n")
+    proc.stdin.write(
+        json.dumps({"jsonrpc": "2.0", "id": _id[0], "method": method, "params": params or {}})
+        + "\n"
+    )
     proc.stdin.flush()
     return json.loads(proc.stdout.readline())
 
-rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}})
+
+rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
 proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
 proc.stdin.flush()
 
@@ -146,11 +226,11 @@ Expose `rpc("tools/call", ...)` as a function/tool to your bot and it can drive
 
 ```bash
 printf '%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
   | invariex mcp
 ```
 
-You should see an `initialize` result and a `tools/list` result with the four
-`c2_*` tools.
+You should see an `initialize` result (with `instructions`) and a `tools/list`
+result with the `invariex_*` tools.
