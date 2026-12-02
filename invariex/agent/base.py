@@ -18,6 +18,14 @@ class ReproSpec:
 
 
 @dataclass
+class PatchSpec:
+    """A fix the agent proposes. Never trusted: the orchestrator verifies it."""
+
+    path: str
+    fixed_spec_module: str = ""
+
+
+@dataclass
 class InvestigationResult:
     """What an agent returns after investigating one target.
 
@@ -29,6 +37,7 @@ class InvestigationResult:
 
     counterexample: dict[str, Any] | None = None
     repro: ReproSpec | None = None
+    patch: PatchSpec | None = None
     validation: dict[str, Any] | None = None  # latest run_differential result
     transcript: list[dict[str, Any]] = field(default_factory=list)
 

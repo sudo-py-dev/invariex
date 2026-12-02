@@ -9,11 +9,14 @@ real even before a language-specific harness is wired in.
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .base import Tool, ToolResult, register
 from .fs import _resolve
@@ -98,26 +101,36 @@ class RunTest(Tool):
 class WritePatch(Tool):
     name = "write_patch"
     description = (
-        "Write a proposed fix as a unified diff. The loop re-runs the model check "
-        "and the repro test after applying it."
+        "Write a proposed fix as a unified diff. The orchestrator applies it to a "
+        "throwaway copy of the repo and re-runs the repro test (must now pass) and, "
+        "if fixed_spec_module is given, the model check (must now pass). It must not "
+        "edit the reproduction test."
     )
     input_schema = {
         "type": "object",
         "properties": {
             "path": {"type": "string", "description": "Path to save the .patch file."},
             "diff": {"type": "string", "description": "Unified diff (git apply compatible)."},
+            "fixed_spec_module": {
+                "type": "string",
+                "description": "Optional import path of the model with the fix applied.",
+            },
         },
         "required": ["path", "diff"],
     }
 
-    def run(self, path: str, diff: str) -> ToolResult:
+    def run(self, path: str, diff: str, fixed_spec_module: str = "") -> ToolResult:
         try:
             p = _resolve(self.workdir, path)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(diff, encoding="utf-8")
         except (OSError, ValueError) as e:
             return ToolResult(False, f"cannot write patch {path}: {e}")
-        return ToolResult(True, f"wrote patch {path}", {"path": path})
+        return ToolResult(
+            True,
+            f"wrote patch {path}",
+            {"path": path, "fixed_spec_module": fixed_spec_module},
+        )
 
 
 @dataclass
@@ -185,3 +198,112 @@ def verify_repro(workdir: str, command: str, runs: int = 3, timeout: int = 300) 
     if len({r["signature"] for r in results}) != 1:
         return ReproVerdict(False, "failure differs between runs (non-deterministic)", results)
     return ReproVerdict(True, f"failed identically on {runs} runs", results)
+
+
+_COPY_IGNORE = shutil.ignore_patterns(
+    ".git", ".invariex", "node_modules", "target", ".venv", "venv", "__pycache__", ".tox"
+)
+
+
+def copy_workspace(src: str) -> str:
+    """Copy a repo into a fresh temp dir so fixes are tried without touching the original."""
+    dest = tempfile.mkdtemp(prefix="invariex-fix-")
+    shutil.copytree(src, dest, ignore=_COPY_IGNORE, dirs_exist_ok=True)
+    return dest
+
+
+_DIFF_FILE = re.compile(r"^(?:\+\+\+|---) (?:[ab]/)?(\S+)", re.M)
+
+
+def patch_touches(diff: str) -> set[str]:
+    """File paths a unified diff reads or writes (without a/ b/ prefixes)."""
+    return {m for m in _DIFF_FILE.findall(diff) if m != "/dev/null"}
+
+
+@dataclass
+class FixVerdict:
+    """Outcome of verifying a patch: status is verified | failed | unverified."""
+
+    status: str
+    reason: str
+    details: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {"status": self.status, "reason": self.reason, **self.details}
+
+
+def verify_fix(
+    repo: str,
+    patch_path: str,
+    repro_command: str,
+    repro_test_path: str = "",
+    *,
+    fixed_spec_module: str = "",
+    runs: int = 3,
+    timeout: int = 300,
+) -> FixVerdict:
+    """Apply the patch to a throwaway copy and require the repro to flip fail -> pass.
+
+    The caller has already proved the repro fails on the unmodified code. Here the
+    patch must apply cleanly, must not edit the reproduction test, the repro must
+    pass on every run afterwards, and, when a fixed model is supplied, the bounded
+    check must pass too. Anything short of that is `failed`; a patch that cannot be
+    tried at all is `unverified`. The original tree is never modified.
+    """
+    try:
+        patch = Path(patch_path)
+        if not patch.is_absolute():
+            patch = Path(repo) / patch
+        patch = patch.resolve()
+        if Path(repo).resolve() not in patch.parents:
+            return FixVerdict("unverified", "patch file is outside the repository")
+        diff = patch.read_text(encoding="utf-8")
+    except OSError as e:
+        return FixVerdict("unverified", f"cannot read patch: {e}")
+    if not diff.strip():
+        return FixVerdict("unverified", "empty patch")
+    if shutil.which("git") is None:
+        return FixVerdict("unverified", "git is not installed, cannot apply the patch")
+    touched = patch_touches(diff)
+    test_rel = os.path.normpath(repro_test_path) if repro_test_path else ""
+    if test_rel and any(t == test_rel or t.endswith("/" + test_rel) for t in touched):
+        return FixVerdict("failed", "patch edits the reproduction test, which proves nothing")
+    work = copy_workspace(repo)
+    try:
+        for flag in ("--check", None):
+            cmd = ["git", "apply", "--whitespace=nowarn", str(patch)]
+            if flag:
+                cmd.insert(2, flag)
+            proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                return FixVerdict("failed", f"patch does not apply: {proc.stderr.strip()[-300:]}")
+        argv = shlex.split(repro_command)
+        if not argv or shutil.which(argv[0]) is None:
+            return FixVerdict("unverified", "reproduction runner is not available")
+        for i in range(runs):
+            try:
+                run = subprocess.run(
+                    argv, cwd=work, capture_output=True, text=True, timeout=timeout, check=False
+                )
+            except subprocess.TimeoutExpired:
+                return FixVerdict("failed", f"run {i + 1} after the patch timed out")
+            if run.returncode != 0:
+                tail = (run.stdout + run.stderr).strip()[-300:]
+                return FixVerdict("failed", f"repro still fails after the patch: {tail}")
+        details: dict = {"repro_runs_passing": runs}
+        if fixed_spec_module:
+            from ..checker import check
+            from ..specs import load_model
+
+            try:
+                result = check(load_model(fixed_spec_module))
+            except (ImportError, ValueError) as e:
+                return FixVerdict("failed", f"cannot load fixed model: {e}")
+            if not result.ok:
+                return FixVerdict("failed", "the model check still finds a violation after the fix")
+            if not result.exhausted:
+                return FixVerdict("failed", "model check on the fixed model was inconclusive")
+            details["model_check"] = result.bound
+        return FixVerdict("verified", "repro flips fail to pass on a clean copy", details)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
