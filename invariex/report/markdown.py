@@ -38,6 +38,7 @@ def to_markdown(job: Job) -> str:
             f"- **Impact:** {f.impact.value}",
             f"- **Bound:** {f.bound}",
             f"- **Model vs code:** {_validation_line(f.model_validation)}",
+            f"- **Model revisions:** {f.model_revisions}",
             f"- **Reproduction:** `{f.repro_test_path}`",
             f"- **Verified by:** `{f.repro_command}` ({f.repro_runs} identical failing runs)"
             if f.repro_command

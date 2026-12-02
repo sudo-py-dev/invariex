@@ -5,16 +5,44 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..tools import ANTHROPIC_TOOL_SCHEMAS, Tool, registry
-from .base import InvestigationResult, PatchSpec, ReproSpec
+from ..tools import ANTHROPIC_TOOL_SCHEMAS, Tool, ToolResult, registry
+from .base import Collector, InvestigationResult
 from .prompts import SYSTEM_PROMPT
+
+LOG_REVISION = {
+    "name": "log_revision",
+    "description": (
+        "Log that you are revising the model (it misread the code, or the differential "
+        "test showed a mismatch). Call it before every revision. The budget is limited; "
+        "when it is exhausted, stop and report what you have."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "reason": {"type": "string", "description": "Why the model is being revised."},
+            "spec_module": {"type": "string", "description": "Model module being revised."},
+        },
+        "required": ["reason"],
+    },
+}
 
 
 class ClaudeAgent:
     """Drives Claude through the invariex tool-use loop over one target."""
 
-    def __init__(self, workdir: str, model: str, *, api_key: str, max_steps: int = 40) -> None:
+    def __init__(
+        self,
+        workdir: str,
+        model: str,
+        *,
+        api_key: str,
+        max_steps: int = 40,
+        max_revisions: int = 5,
+        max_leads: int = 5,
+    ) -> None:
         self.workdir = workdir
+        self.max_revisions = max_revisions
+        self.max_leads = max_leads
         self.model = model
         self.max_steps = max_steps
         self.tools: dict[str, Tool] = {name: cls(workdir) for name, cls in registry.items()}
@@ -26,7 +54,7 @@ class ClaudeAgent:
         self._client = anthropic.Anthropic(api_key=api_key)
 
     def investigate(self, target: str, hint: str) -> InvestigationResult:  # pragma: no cover
-        out = InvestigationResult()
+        col = Collector(self.max_revisions, self.max_leads)
         messages: list[dict[str, Any]] = [
             {
                 "role": "user",
@@ -37,13 +65,12 @@ class ClaudeAgent:
                 ),
             }
         ]
-        last_test_path = ""
         for _ in range(self.max_steps):
             resp = self._client.messages.create(
                 model=self.model,
                 max_tokens=4096,
                 system=SYSTEM_PROMPT,
-                tools=list(ANTHROPIC_TOOL_SCHEMAS),
+                tools=[*ANTHROPIC_TOOL_SCHEMAS, LOG_REVISION],
                 messages=messages,
             )
             messages.append({"role": "assistant", "content": resp.content})
@@ -52,24 +79,21 @@ class ClaudeAgent:
                 break
             results = []
             for tu in tool_uses:
-                tool = self.tools.get(tu.name)
-                if tool is None:
+                if tu.name == LOG_REVISION["name"]:
+                    allowed, msg = col.log_revision(
+                        str(tu.input.get("reason", "")), str(tu.input.get("spec_module", ""))
+                    )
+                    payload = {"ok": allowed, "content": msg}
+                elif (tool := self.tools.get(tu.name)) is None:
                     payload = {"ok": False, "content": f"unknown tool {tu.name}"}
                 else:
-                    r = tool.run(**tu.input)
+                    try:
+                        r = tool.run(**tu.input)
+                    except TypeError as e:  # malformed tool arguments from the model
+                        r = ToolResult(False, f"bad arguments for {tu.name}: {e}")
                     payload = {"ok": r.ok, "content": r.content, "data": r.data}
-                    if r.data and r.data.get("ok") is False and "trace" in r.data:
-                        out.counterexample = r.data
-                    if tu.name == "write_patch" and r.ok and r.data:
-                        out.patch = PatchSpec(r.data["path"], r.data.get("fixed_spec_module", ""))
-                    if tu.name == "run_differential" and r.data:
-                        out.validation = r.data
-                    if tu.name == "write_test" and r.ok:
-                        last_test_path = str(tu.input.get("path", ""))
-                    if tu.name == "run_test" and r.data and r.data.get("passed") is False:
-                        # A claim only: the orchestrator re-runs it before believing it.
-                        out.repro = ReproSpec(str(tu.input.get("command", "")), last_test_path)
-                out.transcript.append({"tool": tu.name, "input": tu.input, "out": payload})
+                    col.observe(tu.name, tu.input, r.ok, r.data)
+                col.transcript.append({"tool": tu.name, "input": tu.input, "out": payload})
                 results.append(
                     {
                         "type": "tool_result",
@@ -78,4 +102,4 @@ class ClaudeAgent:
                     }
                 )
             messages.append({"role": "user", "content": results})
-        return out
+        return col.result()

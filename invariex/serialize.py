@@ -24,6 +24,7 @@ def candidate_from_dict(d: dict[str, Any]) -> Candidate:
         description=d["description"],
         counterexample=d.get("counterexample", {}),
         model_revisions=d.get("model_revisions", 0),
+        revision_log=d.get("revision_log", []),
         proven=d.get("proven", False),
         repro_test_path=d.get("repro_test_path"),
         patch_path=d.get("patch_path"),
@@ -54,6 +55,7 @@ def finding_from_dict(d: dict[str, Any]) -> Finding:
         repro_runs=d.get("repro_runs", 0),
         model_validation=d.get("model_validation", {}),
         fix_verification=d.get("fix_verification", {}),
+        model_revisions=d.get("model_revisions", 0),
     )
 
 

@@ -26,20 +26,114 @@ class PatchSpec:
 
 
 @dataclass
+class Lead:
+    """One model counterexample and whatever the agent attached to it.
+
+    A counterexample is a lead, not a bug. ``repro`` and ``patch`` are claims the
+    orchestrator verifies; ``validation`` is the latest model-vs-code result.
+    """
+
+    counterexample: dict[str, Any]
+    repro: ReproSpec | None = None
+    patch: PatchSpec | None = None
+    validation: dict[str, Any] | None = None
+
+
+@dataclass
 class InvestigationResult:
     """What an agent returns after investigating one target.
 
-    ``counterexample`` is the checker's structured output when the model
-    diverges from intent (``{"ok": False, "bound": ..., "trace": [...]}``),
-    or ``None`` when nothing was found. ``repro`` is the agent's claimed failing
-    test, if it wrote one.
+    ``leads`` holds every distinct counterexample found. The single-lead fields
+    (``counterexample``, ``repro``, ``patch``, ``validation``) are the older
+    shape; :meth:`all_leads` folds them into a one-element list so simple agents
+    still work. ``revisions`` is the log of model revisions the agent made.
     """
 
     counterexample: dict[str, Any] | None = None
     repro: ReproSpec | None = None
     patch: PatchSpec | None = None
     validation: dict[str, Any] | None = None  # latest run_differential result
+    leads: list[Lead] = field(default_factory=list)
+    revisions: list[dict[str, Any]] = field(default_factory=list)
     transcript: list[dict[str, Any]] = field(default_factory=list)
+
+    def all_leads(self) -> list[Lead]:
+        if self.leads:
+            return self.leads
+        if self.counterexample and self.counterexample.get("ok") is False:
+            return [Lead(self.counterexample, self.repro, self.patch, self.validation)]
+        return []
+
+
+def _signature(ce: dict[str, Any]) -> tuple:
+    """Identity of a counterexample: the schedule (thread, op, kind) it follows."""
+    return tuple((s.get("thread"), s.get("op"), s.get("kind", "op")) for s in ce.get("trace", []))
+
+
+class Collector:
+    """Turns an agent's tool calls into leads, a revision log and a budget check.
+
+    Kept separate from the LLM loop so the bookkeeping is testable offline.
+    """
+
+    def __init__(self, max_revisions: int = 5, max_leads: int = 5) -> None:
+        self.max_revisions = max_revisions
+        self.max_leads = max_leads
+        self.leads: list[Lead] = []
+        self.revisions: list[dict[str, Any]] = []
+        self.transcript: list[dict[str, Any]] = []
+        self._validation: dict[str, Any] | None = None
+        self._last_test_path = ""
+        self._seen: set[tuple] = set()
+
+    @property
+    def current(self) -> Lead | None:
+        return self.leads[-1] if self.leads else None
+
+    def revision_budget_left(self) -> int:
+        return max(0, self.max_revisions - len(self.revisions))
+
+    def log_revision(self, reason: str, spec_module: str = "") -> tuple[bool, str]:
+        """Record a model revision. Returns (allowed, message)."""
+        if len(self.revisions) >= self.max_revisions:
+            return False, (
+                f"revision budget exhausted ({self.max_revisions}): stop revising, "
+                "report what you have, and mark the model unvalidated"
+            )
+        self.revisions.append({"reason": reason, "spec_module": spec_module})
+        return True, f"revision {len(self.revisions)}/{self.max_revisions} logged"
+
+    def observe(self, tool: str, tool_input: dict[str, Any], ok: bool, data: dict | None) -> None:
+        """Fold one tool result into the state."""
+        data = data or {}
+        if data.get("ok") is False and "trace" in data:
+            sig = _signature(data)
+            if sig not in self._seen and len(self.leads) < self.max_leads:
+                self._seen.add(sig)
+                self.leads.append(Lead(data, validation=self._validation))
+        if tool == "run_differential" and data:
+            self._validation = data
+            if self.current is not None:
+                self.current.validation = data
+        elif tool == "write_test" and ok:
+            self._last_test_path = str(tool_input.get("path", ""))
+        elif tool == "run_test" and data.get("passed") is False and self.current is not None:
+            # A claim only: the orchestrator re-runs it before believing it.
+            self.current.repro = ReproSpec(str(tool_input.get("command", "")), self._last_test_path)
+        elif tool == "write_patch" and ok and data and self.current is not None:
+            self.current.patch = PatchSpec(data["path"], data.get("fixed_spec_module", ""))
+
+    def result(self) -> InvestigationResult:
+        first = self.leads[0] if self.leads else None
+        return InvestigationResult(
+            counterexample=first.counterexample if first else None,
+            repro=first.repro if first else None,
+            patch=first.patch if first else None,
+            validation=first.validation if first else self._validation,
+            leads=list(self.leads),
+            revisions=list(self.revisions),
+            transcript=self.transcript,
+        )
 
 
 @runtime_checkable
