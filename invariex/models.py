@@ -125,6 +125,8 @@ class Finding:
     model_validation: dict[str, Any] = field(default_factory=dict)
     fix_verification: dict[str, Any] = field(default_factory=dict)
     model_revisions: int = 0
+    schedule: str = ""  # the interleaving that violates the invariant, human-readable
+    trace: list[dict[str, Any]] = field(default_factory=list)  # [{thread, op, kind}] (no states)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -143,6 +145,8 @@ class Finding:
             "model_validation": self.model_validation,
             "fix_verification": self.fix_verification,
             "model_revisions": self.model_revisions,
+            "schedule": self.schedule,
+            "trace": self.trace,
         }
 
 
