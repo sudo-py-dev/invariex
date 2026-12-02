@@ -156,3 +156,31 @@ def test_simulation_replay_is_exact():
     finally:
         shutil.rmtree(work, ignore_errors=True)
     assert out.returncode != 0 and "seed" in out.stdout
+
+
+def test_crash_replay_is_exact(tmp_path):
+    pytest.importorskip("invariex.crashpoints")
+    import shutil
+
+    from invariex.crashpoints import check_crashes
+
+    fixtures = Path(__file__).parent / "fixtures" / "crash"
+    if sys.platform == "win32" or not (fixtures / "rename_nosync.py").exists():
+        pytest.skip("crash fixtures need POSIX and the crash tool")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for f in ("rename_nosync.py", "recover.py"):
+        shutil.copy(fixtures / f, repo / f)
+    (repo / "data.txt").write_text("version-1 complete payload\n")
+    cfg = {"workload": "rename_nosync.py", "recovery": f"{sys.executable} recover.py"}
+    rep = check_crashes(cfg, str(repo))
+    assert rep["verdict"] == "violation"
+    r = build_replay("run_crash_points", {"recovery": cfg["recovery"]}, rep)
+    src = render_replay(r, "rename").source
+    bad = _run_test(repo, src)
+    assert bad.returncode != 0 and "recovery failed" in bad.stdout, bad.stdout[-500:]
+    # With every op persisted the same replay recovers: the failure is the saved state.
+    r["dropped"] = []
+    r["prefix"] = len(r["op_log"].splitlines())
+    ok = _run_test(repo, render_replay(r, "rename").source)
+    assert ok.returncode == 0, ok.stdout[-500:]
