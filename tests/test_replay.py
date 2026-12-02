@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -46,7 +47,7 @@ def generate(rng):
 
 def _run_test(tmp_path, src):
     (tmp_path / "test_replay_x.py").write_text(src)
-    env = {"PYTHONPATH": f"{ROOT}:{tmp_path}", "PATH": "/usr/bin:/bin"}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), str(tmp_path)])}
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "test_replay_x.py"],
         cwd=tmp_path,
@@ -73,9 +74,11 @@ def test_linearizability_replay_fails_on_the_race_and_passes_on_the_fix(tmp_path
     sc = render_replay(_lin_replay("racy"), "lost update")
     ast.parse(sc.source)
     assert "TODO" not in sc.source and "NOT exact" in sc.notes
-    (tmp_path / "racy.py").write_text(HARNESS.format(sleep="import time; time.sleep(0)"))
+    (tmp_path / "racy.py").write_text(HARNESS.format(sleep="import time; time.sleep(0.0005)"))
     bad = _run_test(tmp_path, sc.source)
-    assert bad.returncode != 0 and "not linearizable on attempt" in bad.stdout, bad.stdout[-600:]
+    assert bad.returncode != 0 and "not linearizable on attempt" in bad.stdout, (
+        bad.stdout[-600:] + bad.stderr[-600:]
+    )
     fixed = HARNESS.format(sleep="pass").replace(
         "        v = self.n\n        pass\n        self.n = v + 1\n        return self.n",
         "        with self._lock:\n            self.n += 1\n            return self.n",
