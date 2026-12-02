@@ -23,6 +23,12 @@ BUILTIN_SPECS: dict[str, str] = {
     "stale_leader_revoke": "invariex.specs.stale_leader_revoke",
     "crash_recovery_lock": "invariex.specs.crash_recovery_lock",
     "lock_order_deadlock": "invariex.specs.lock_order_deadlock",
+    "inv_conservation": "invariex.specs.inv_conservation",
+    "inv_monotonic": "invariex.specs.inv_monotonic",
+    "inv_unique_ids": "invariex.specs.inv_unique_ids",
+    "inv_at_most_once": "invariex.specs.inv_at_most_once",
+    "inv_check_act_lock": "invariex.specs.inv_check_act_lock",
+    "inv_no_lost_write": "invariex.specs.inv_no_lost_write",
 }
 
 
