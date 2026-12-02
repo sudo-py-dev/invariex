@@ -37,6 +37,9 @@ class Lead:
     repro: ReproSpec | None = None
     patch: PatchSpec | None = None
     validation: dict[str, Any] | None = None
+    # The code pattern the agent says makes the bug ({"snippet", "file", "line"}); a claim
+    # that is only used to scan for other copies once this lead is proven.
+    variant: dict[str, Any] | None = None
 
 
 @dataclass
@@ -125,6 +128,12 @@ class Collector:
         elif tool == "run_test" and data.get("passed") is False and self.current is not None:
             # A claim only: the orchestrator re-runs it before believing it.
             self.current.repro = ReproSpec(str(tool_input.get("command", "")), self._last_test_path)
+        elif tool == "find_variants" and self.current is not None:
+            self.current.variant = {
+                "snippet": str(tool_input.get("snippet", "")),
+                "file": str(tool_input.get("file", "")),
+                "line": int(tool_input.get("line") or 0),
+            }
         elif tool == "write_patch" and ok and data and self.current is not None:
             self.current.patch = PatchSpec(data["path"], data.get("fixed_spec_module", ""))
 

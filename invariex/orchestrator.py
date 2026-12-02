@@ -96,10 +96,15 @@ class Orchestrator:
         )
         targets = job.target_modules or self._auto_targets(job)
         try:
-            for target in targets:
+            queue = list(targets)
+            i = 0
+            while i < len(queue):
                 if job.budget_left() <= 0:
                     break
-                self._run_target(job, agent, target)
+                self._run_target(job, agent, queue[i])
+                i += 1
+                # Files with another copy of a proven pattern join the queue once each.
+                queue.extend(t for t in job.variant_targets if t not in queue)
             job.status = "done"
         except Exception:
             job.status = "failed"
@@ -200,6 +205,43 @@ class Orchestrator:
                 trace=[{k: s.get(k) for k in ("thread", "op", "kind")} for s in trace],
             )
         )
+        self.store.save(job)
+        if lead.variant:
+            self._add_variants(job, cand, lead.variant)
+
+    def _add_variants(self, job: Job, proven: Candidate, variant: dict) -> None:
+        """Variant analysis after a proven finding: other copies of the pattern become leads.
+
+        A match is the same shape of code, not a bug: it is recorded as a lead (never a
+        finding) and its file is queued as a new target. If the pattern cannot be derived
+        or does not match its own origin, that is recorded too; it is not a clean result.
+        """
+        from .variants import VariantError, scan_regex
+
+        try:
+            found, info = scan_regex(
+                job.repo_path,
+                str(variant.get("snippet", "")),
+                str(variant.get("file", "")),
+                int(variant.get("line") or 0),
+            )
+        except VariantError as e:
+            note = Candidate(target=str(variant.get("file", "")), phase=Phase.TRIAGE)
+            note.description = f"variant analysis of {proven.id} inconclusive"
+            note.proof_note = str(e)
+            job.candidates.append(note)
+            self.store.save(job)
+            return
+        for v in found:
+            lead = Candidate(target=f"{v.file}:{v.line}", phase=Phase.TRIAGE)
+            lead.description = f"variant of proven {proven.id}: same code pattern at {v.snippet}"
+            lead.proof_note = (
+                f"variant lead from a textual {info['engine']} scan of {info['files_scanned']} "
+                "files; the pattern matches, the bug is not shown. Needs its own failing test."
+            )
+            job.candidates.append(lead)
+            if v.file not in job.variant_targets and v.file not in job.target_modules:
+                job.variant_targets.append(v.file)
         self.store.save(job)
 
     def _prove(

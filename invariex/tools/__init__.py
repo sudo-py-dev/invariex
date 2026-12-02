@@ -21,11 +21,13 @@ from .repro import RunTest, WritePatch, WriteTest
 from .sanity import CheckModelSanity
 from .stress import RunStress
 from .targets import FindTargets
+from .variants import FindVariants
 
 __all__ = [
     "ANTHROPIC_TOOL_SCHEMAS",
     "CheckModelSanity",
     "FindTargets",
+    "FindVariants",
     "Grep",
     "LeanBuild",
     "ReadFile",

@@ -169,6 +169,8 @@ class Job:
     status: str = "created"  # created | running | done | failed
     # Instruction-like or hidden text found in the repo, for the report (see untrusted.py).
     warnings: list[dict] = field(default_factory=list)
+    # Files holding another copy of a proven pattern; investigated after the planned targets.
+    variant_targets: list[str] = field(default_factory=list)
 
     def budget_left(self) -> int:
         return max(0, self.budget_calls - self.calls_used)
