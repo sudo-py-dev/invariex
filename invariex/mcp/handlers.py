@@ -1,0 +1,197 @@
+"""MCP tool definitions and their dispatch — pure and unit-testable.
+
+These functions contain no I/O transport: :mod:`invariex.mcp.server` wires them to
+stdio. Each tool returns MCP ``tools/call`` content: a list of content blocks
+plus an ``isError`` flag.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "invariex_list_specs",
+        "description": (
+            "List the built-in concurrency spec models invariex can check "
+            "(a runnable seed corpus of known bug patterns)."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "invariex_check",
+        "description": (
+            "Run the bounded interleaving checker on one concurrency spec and "
+            "return OK or a concrete counterexample schedule. Exhaustive within "
+            "the bound, not an unbounded proof."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spec": {
+                    "type": "string",
+                    "description": "Spec name (e.g. 'toctou') or module path.",
+                },
+                "max_threads": {"type": "integer", "description": "Optional thread bound."},
+            },
+            "required": ["spec"],
+        },
+    },
+    {
+        "name": "invariex_scan",
+        "description": (
+            "Scan a repository for concurrency/distributed bugs. With "
+            "ANTHROPIC_API_KEY set, the real agent drives the loop; otherwise "
+            "an offline dry-run agent checks the given --spec. Returns proven "
+            "findings only (each with a reproduction artifact)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Path to the target repository."},
+                "hint": {"type": "string", "description": "A sentence or two on suspected bugs."},
+                "spec": {"type": "string", "description": "Offline: a built-in spec to check."},
+                "budget": {"type": "integer", "description": "Max model revisions per target."},
+            },
+            "required": ["repo"],
+        },
+    },
+    {
+        "name": "invariex_report",
+        "description": "Return the Markdown report for a previously stored scan job.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "string"}},
+            "required": ["job_id"],
+        },
+    },
+    {
+        "name": "invariex_languages",
+        "description": (
+            "List the languages Invariex supports and their repro backends, or "
+            "detect the languages used in a repo. The checker is language-agnostic; "
+            "every language is supported, with per-language or generic repro."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "detect": {
+                    "type": "string",
+                    "description": "Optional repo path to detect languages in.",
+                }
+            },
+        },
+    },
+]
+
+
+def _text(text: str, is_error: bool = False) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": text}], "isError": is_error}
+
+
+def _tool_list_specs(_: dict[str, Any]) -> dict[str, Any]:
+    from ..specs import list_specs
+
+    specs = list_specs()
+    return _text("Built-in specs:\n" + "\n".join(f"- {s}" for s in specs))
+
+
+def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
+    from ..checker import check
+    from ..specs import load_model
+
+    spec = args.get("spec")
+    if not spec:
+        return _text("missing required argument: spec", is_error=True)
+    try:
+        model = load_model(spec)
+    except (ImportError, ValueError) as e:
+        return _text(f"cannot load spec '{spec}': {e}", is_error=True)
+    res = check(model, max_threads=args.get("max_threads"))
+    if res.ok:
+        return _text(f"OK: no invariant violation in {res.explored} interleavings ({res.bound}).")
+    steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in res.trace)
+    return _text(f"COUNTEREXAMPLE ({res.violated}) within {res.bound}\n  schedule: {steps}")
+
+
+def _tool_scan(args: dict[str, Any]) -> dict[str, Any]:
+    from ..config import Settings
+    from ..orchestrator import Orchestrator
+
+    repo = args.get("repo")
+    if not repo:
+        return _text("missing required argument: repo", is_error=True)
+    orch = Orchestrator(settings=Settings.from_env())
+    job = orch.create_job(
+        repo_path=repo,
+        hint=args.get("hint", ""),
+        budget_calls=int(args.get("budget", 50)),
+    )
+    orch.run(job, spec_module=args.get("spec"))
+    lines = [
+        f"job {job.id} — status {job.status}",
+        f"candidates: {len(job.candidates)}  proven findings: {len(job.findings)}",
+    ]
+    for f in job.findings:
+        lines.append(f"  [{f.severity.value}] {f.target}: {f.description[:100]}")
+    return _text("\n".join(lines))
+
+
+def _tool_report(args: dict[str, Any]) -> dict[str, Any]:
+    from ..config import Settings
+    from ..report import to_markdown
+    from ..store import Store
+
+    job_id = args.get("job_id")
+    if not job_id:
+        return _text("missing required argument: job_id", is_error=True)
+    store = Store(Settings.from_env().db)
+    try:
+        job = store.load(job_id)
+    finally:
+        store.close()
+    if not job:
+        return _text(f"no such job: {job_id}", is_error=True)
+    return _text(to_markdown(job))
+
+
+def _tool_languages(args: dict[str, Any]) -> dict[str, Any]:
+    from ..languages import all_languages, detect_languages
+
+    detect = args.get("detect")
+    if detect:
+        found = detect_languages(detect)
+        if not found:
+            return _text(f"no recognized source files found in {detect}")
+        lines = [f"languages in {detect}:"]
+        lines += [
+            f"- {lang.name} ({n} files) [{lang.tier}] repro: {', '.join(lang.repro_backends)}"
+            for lang, n in found
+        ]
+        return _text("\n".join(lines))
+    lines = ["Supported languages (engine is language-agnostic):"]
+    lines += [
+        f"- {lang.name} [{lang.tier}] repro: {', '.join(lang.repro_backends)}"
+        for lang in all_languages()
+    ]
+    return _text("\n".join(lines))
+
+
+_DISPATCH = {
+    "invariex_list_specs": _tool_list_specs,
+    "invariex_check": _tool_check,
+    "invariex_scan": _tool_scan,
+    "invariex_report": _tool_report,
+    "invariex_languages": _tool_languages,
+}
+
+
+def dispatch(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
+    """Run a tool by name. Returns MCP tools/call content (never raises)."""
+    handler = _DISPATCH.get(name)
+    if handler is None:
+        return _text(f"unknown tool: {name}", is_error=True)
+    try:
+        return handler(arguments or {})
+    except Exception as e:  # surface as an MCP tool error, not a crash
+        return _text(f"{name} failed: {type(e).__name__}: {e}", is_error=True)

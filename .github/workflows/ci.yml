@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Sync
+        run: uv sync
+      - name: Format check
+        run: uv run ruff format --check invariex tests
+      - name: Lint
+        run: uv run ruff check invariex tests
+      - name: Test
+        run: uv run pytest
+      - name: Smoke-check the bounded checker
+        run: |
+          uv run invariex check toctou && echo "unexpected: no counterexample" && exit 1 || echo "counterexample found (expected)"
+      - name: Smoke-check the MCP server
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | uv run invariex mcp | grep -q invariex_check && echo "MCP tools listed"

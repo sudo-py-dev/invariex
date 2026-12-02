@@ -1,0 +1,189 @@
+"""Command-line entry point.
+
+Subcommands:
+  scan     run a scan over a repo (or a built-in spec via --spec)
+  check    run the bounded checker on one spec (name or module path)
+  specs    list the built-in concurrency specs
+  languages list supported languages, or detect a repo's
+  jobs     list stored jobs
+  report   re-emit SARIF + Markdown for a stored job
+  mcp      run the MCP server over stdio (for Claude Code, Cursor, ...)
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import __version__
+from .config import DbConfig, Settings
+
+
+def _settings(args: argparse.Namespace) -> Settings:
+    base = Settings.from_env()
+    db = base.db
+    if getattr(args, "db", None):
+        # An explicit --db path forces local mode (overrides Turso env vars).
+        db = DbConfig(path=args.db)
+    return Settings(db=db, model=base.model, anthropic_api_key=base.anthropic_api_key)
+
+
+def _cmd_scan(args: argparse.Namespace) -> int:
+    from .orchestrator import Orchestrator
+
+    settings = _settings(args)
+    orch = Orchestrator(settings=settings)
+    print(f"db: {settings.db.describe}")
+    job = orch.create_job(
+        repo_path=args.repo,
+        hint=args.hint or "",
+        target_modules=args.target or [],
+        budget_calls=args.budget,
+        model_version=args.model,
+    )
+    print(f"job {job.id} created (sha={job.repo_sha or 'working-tree'})")
+    orch.run(job, spec_module=args.spec)
+    paths = orch.report(job, args.out)
+    print(f"status: {job.status}")
+    print(f"candidates: {len(job.candidates)}  proven findings: {len(job.findings)}")
+    for f in job.findings:
+        print(f"  [{f.severity.value}] {f.target}: {f.description[:80]}")
+    print(f"reports: {paths['markdown']} , {paths['sarif']}")
+    return 1 if job.findings else 0
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    from .checker import check
+    from .specs import load_model
+
+    try:
+        model = load_model(args.spec)
+    except (ImportError, ValueError) as e:
+        print(f"cannot load spec: {e}", file=sys.stderr)
+        return 2
+    res = check(model, max_threads=args.max_threads)
+    if res.ok:
+        print(f"OK: no violation in {res.explored} interleavings ({res.bound})")
+        return 0
+    steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in res.trace)
+    print(f"COUNTEREXAMPLE ({res.violated}) within {res.bound}")
+    print(f"  schedule: {steps}")
+    return 1
+
+
+def _cmd_specs(_: argparse.Namespace) -> int:
+    from .specs import BUILTIN_SPECS, list_specs
+
+    reverse = {v: k for k, v in BUILTIN_SPECS.items()}
+    for mod in list_specs():
+        name = reverse.get(mod, "")
+        print(f"{name or '-':<22} {mod}")
+    return 0
+
+
+def _cmd_languages(args: argparse.Namespace) -> int:
+    from .languages import all_languages, detect_languages
+
+    if args.detect:
+        found = detect_languages(args.detect)
+        if not found:
+            print("no recognized source files found")
+            return 0
+        print(f"languages detected in {args.detect}:")
+        for lang, n in found:
+            repro = ", ".join(lang.repro_backends)
+            print(f"  {lang.name:<14} {n:>5} files  [{lang.tier}]  repro: {repro}")
+        return 0
+    print("Invariex checks concurrency in any language (the engine is")
+    print("language-agnostic). Dedicated repro backends per language:\n")
+    for lang in all_languages():
+        exts = " ".join(lang.extensions) or "-"
+        print(f"  {lang.name:<14} [{lang.tier:<11}] {exts:<28} {', '.join(lang.repro_backends)}")
+    return 0
+
+
+def _cmd_jobs(args: argparse.Namespace) -> int:
+    from .store import Store
+
+    store = Store(_settings(args).db)
+    try:
+        for jid, status, _ in store.list_jobs():
+            print(f"{jid}\t{status}")
+    finally:
+        store.close()
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    from .orchestrator import Orchestrator
+    from .store import Store
+
+    settings = _settings(args)
+    store = Store(settings.db)
+    try:
+        job = store.load(args.job_id)
+        if not job:
+            print(f"no such job: {args.job_id}", file=sys.stderr)
+            return 2
+        paths = Orchestrator(store=store, settings=settings).report(job, args.out)
+    finally:
+        store.close()
+    print(f"reports: {paths['markdown']} , {paths['sarif']}")
+    return 0
+
+
+def _cmd_mcp(_: argparse.Namespace) -> int:
+    from .mcp import serve_stdio
+
+    serve_stdio()
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="invariex", description="invariex: neurosymbolic bug hunter")
+    p.add_argument("--version", action="version", version=f"invariex {__version__}")
+    p.add_argument("--db", help="local libSQL path (overrides Turso env vars)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("scan", help="scan a repo for concurrency/distributed bugs")
+    s.add_argument("repo", help="path to the target repository")
+    s.add_argument("--hint", help="a sentence or two on suspected bugs")
+    s.add_argument("--target", action="append", help="target module (repeatable)")
+    s.add_argument("--spec", help="offline: a built-in spec to check (dry-run agent)")
+    s.add_argument("--budget", type=int, default=50, help="max model revisions per target")
+    s.add_argument("--model", help="LLM model id (default from env)")
+    s.add_argument("--out", default=".invariex/out", help="report output dir")
+    s.set_defaults(func=_cmd_scan)
+
+    c = sub.add_parser("check", help="run the bounded checker on one spec")
+    c.add_argument("spec", help="spec name (e.g. toctou) or module path invariex.specs.toctou")
+    c.add_argument("--max-threads", type=int, default=None, dest="max_threads")
+    c.set_defaults(func=_cmd_check)
+
+    sp = sub.add_parser("specs", help="list built-in concurrency specs")
+    sp.set_defaults(func=_cmd_specs)
+
+    lg = sub.add_parser("languages", help="list supported languages, or detect a repo's")
+    lg.add_argument("--detect", metavar="REPO", help="detect languages used in a repo path")
+    lg.set_defaults(func=_cmd_languages)
+
+    j = sub.add_parser("jobs", help="list stored jobs")
+    j.set_defaults(func=_cmd_jobs)
+
+    r = sub.add_parser("report", help="re-emit reports for a stored job")
+    r.add_argument("job_id")
+    r.add_argument("--out", default=".invariex/out")
+    r.set_defaults(func=_cmd_report)
+
+    m = sub.add_parser("mcp", help="run the MCP server over stdio")
+    m.set_defaults(func=_cmd_mcp)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

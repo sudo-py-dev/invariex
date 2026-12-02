@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "invariex"
+version = "0.2.0"
+description = "An open-source neurosymbolic bug hunter: infer intent, model it, bounded-check it, and prove every finding with a real failing test."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "sudo-py-dev" }]
+keywords = ["formal-methods", "concurrency", "bug-finding", "lean", "llm", "sarif", "mcp", "turso"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = [
+    "libsql>=0.1.11",   # Turso / libSQL: local file, remote, or embedded replica
+]
+
+[project.optional-dependencies]
+llm = ["anthropic>=0.40"]
+
+[project.scripts]
+invariex = "invariex.cli:main"
+invariex-mcp = "invariex.mcp.server:main"
+
+[project.urls]
+Homepage = "https://github.com/sudo-py-dev/invariex"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["invariex"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ISC", "RUF"]
+# RUF012: tool `input_schema` class attributes are intentional, effectively-constant schemas.
+ignore = ["RUF012"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

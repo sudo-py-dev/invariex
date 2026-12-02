@@ -1,0 +1,138 @@
+"""Lean model tools: write_lean, lean_build, run_check.
+
+The production path lowers Rust into Lean (Charon + Aeneas / hax) and checks
+properties with bounded `decide` / SMT. Those toolchains are heavy and
+optional, so these tools:
+
+  * always let the agent write Lean source (write_lean);
+  * shell out to `lake build` when Lean is installed (lean_build);
+  * fall back to the dependency-free Python interleaving checker (run_check)
+    when a model is expressed as a ConcurrencyModel spec instead of Lean.
+
+This keeps the whole loop runnable on a laptop with no Lean install, while the
+interface is the one the real checker will implement.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+
+from .base import Tool, ToolResult, register
+from .fs import _resolve
+
+
+def lean_available() -> bool:
+    return shutil.which("lake") is not None or shutil.which("lean") is not None
+
+
+@register
+class WriteLean(Tool):
+    name = "write_lean"
+    description = (
+        "Write a Lean 4 source file encoding intended behavior (Spec.lean), the "
+        "code abstraction (Model.lean), or the bounded check (Check.lean)."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "Path under the model dir, e.g. Spec.lean."},
+            "content": {"type": "string", "description": "Full Lean source."},
+        },
+        "required": ["path", "content"],
+    }
+
+    def run(self, path: str, content: str) -> ToolResult:
+        try:
+            p = _resolve(self.workdir, path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+        except (OSError, ValueError) as e:
+            return ToolResult(False, f"cannot write {path}: {e}")
+        return ToolResult(True, f"wrote Lean file {path}", {"path": path})
+
+
+@register
+class LeanBuild(Tool):
+    name = "lean_build"
+    description = "Compile the Lean model with `lake build`. Returns compiler errors, if any."
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "project_dir": {"type": "string", "description": "Dir with the lakefile."},
+        },
+    }
+
+    def run(self, project_dir: str = "model") -> ToolResult:
+        if not lean_available():
+            return ToolResult(
+                False,
+                "Lean toolchain not installed (`lake`/`lean` not found). "
+                "Model will be checked via the Python interleaving checker instead.",
+                {"lean_available": False},
+            )
+        try:
+            d = _resolve(self.workdir, project_dir)
+            proc = subprocess.run(
+                ["lake", "build"], cwd=d, capture_output=True, text=True, timeout=600
+            )
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            return ToolResult(False, f"lake build failed to run: {e}")
+        ok = proc.returncode == 0
+        out = (proc.stdout + proc.stderr).strip() or "(no output)"
+        return ToolResult(ok, out, {"returncode": proc.returncode})
+
+
+@register
+class RunCheck(Tool):
+    name = "run_check"
+    description = (
+        "Bounded model check: look for an interleaving where the model violates an "
+        "invariant, and return the counterexample trace. Exhaustive within the bound, "
+        "not an unbounded proof."
+    )
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "spec_module": {
+                "type": "string",
+                "description": (
+                    "Python import path to a module exposing `MODEL: ConcurrencyModel`, "
+                    "e.g. 'invariex.specs.counter'. Used by the fallback checker."
+                ),
+            },
+            "max_threads": {"type": "integer", "description": "Thread bound."},
+        },
+        "required": ["spec_module"],
+    }
+
+    def run(self, spec_module: str, max_threads: int | None = None) -> ToolResult:
+        import importlib
+
+        from ..checker import ConcurrencyModel, check
+
+        try:
+            mod = importlib.import_module(spec_module)
+            model = mod.MODEL
+            assert isinstance(model, ConcurrencyModel)
+        except (ImportError, AttributeError, AssertionError) as e:
+            return ToolResult(False, f"cannot load ConcurrencyModel from {spec_module}: {e}")
+        result = check(model, max_threads=max_threads)
+        if result.ok:
+            return ToolResult(
+                True,
+                f"OK: no invariant violation in {result.explored} interleavings "
+                f"(bound: {result.bound}).",
+                {"ok": True, "bound": result.bound, "explored": result.explored},
+            )
+        steps = " -> ".join(f"T{s['thread']}:{s['op']}" for s in result.trace)
+        return ToolResult(
+            True,  # the tool ran fine; the *model* has a counterexample
+            f"COUNTEREXAMPLE ({result.violated}) within {result.bound}:\n{steps}",
+            {
+                "ok": False,
+                "bound": result.bound,
+                "violated": result.violated,
+                "trace": result.trace,
+            },
+        )

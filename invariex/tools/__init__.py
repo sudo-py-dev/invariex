@@ -1,0 +1,27 @@
+"""Agent tools exposed to the LLM in the tool-use loop.
+
+These mirror the design doc's tool list: read_file, grep, write_lean,
+lean_build, run_check, write_test, run_test, write_patch. Each is a thin,
+sandbox-aware wrapper that returns structured results the agent can act on.
+"""
+
+from .base import ANTHROPIC_TOOL_SCHEMAS, Tool, ToolResult, registry
+from .fs import Grep, ReadFile, WriteFile
+from .lean import LeanBuild, RunCheck, WriteLean
+from .repro import RunTest, WritePatch, WriteTest
+
+__all__ = [
+    "ANTHROPIC_TOOL_SCHEMAS",
+    "Grep",
+    "LeanBuild",
+    "ReadFile",
+    "RunCheck",
+    "RunTest",
+    "Tool",
+    "ToolResult",
+    "WriteFile",
+    "WriteLean",
+    "WritePatch",
+    "WriteTest",
+    "registry",
+]
