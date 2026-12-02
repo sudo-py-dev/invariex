@@ -26,6 +26,7 @@ def to_markdown(job: Job) -> str:
         _PREAMBLE,
         "",
     ]
+    lines += _warnings_section(job)
     leads = [c for c in job.candidates if not c.proven and c.counterexample]
     if not job.findings:
         lines.append("_No proven bugs. Candidate leads without a failing test are not findings._")
@@ -50,6 +51,20 @@ def to_markdown(job: Job) -> str:
         ]
     lines += _leads_section(leads)
     return "\n".join(lines)
+
+
+def _warnings_section(job: Job) -> list[str]:
+    if not job.warnings:
+        return []
+    out = [
+        "## Warning: text in the repo tried to address the AI",
+        "",
+        "The scan treated this as data and did not act on it. Review these lines:",
+        "",
+    ]
+    for w in job.warnings:
+        out.append(f"- `{w['source']}:{w['line']}` ({w['kind']}): `{w['excerpt']}`")
+    return [*out, ""]
 
 
 def _leads_section(leads) -> list[str]:
