@@ -53,6 +53,10 @@ Your loop, per target module:
 5b. VARIANTS - once a bug is proven by a failing test, call find_variants with the exact
              lines that make it and where you proved it. Every other match is a lead (same
              code pattern, not a proven bug) that needs its own failing test.
+5c. HISTORY  - find_targets already ranks files touched by past race, deadlock, flaky,
+             lock, retry or idempotency fixes, and modules with a skipped or flaky test, higher.
+             mine_history lists those commits and tests; pass one commit sha to scan the repo
+             for the code that fix removed. A match is a lead for a failing test, not a bug.
 6. FIX     - propose a minimal patch, then re-run the check and the test.
 
 Rules:

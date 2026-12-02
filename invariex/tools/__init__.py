@@ -13,6 +13,7 @@ from .differential import RunDifferential
 from .faults import RunWithFaults
 from .fs import Grep, ReadFile, WriteFile
 from .harness import ScaffoldRepro
+from .history import MineHistory
 from .http_race import RunHttpRace
 from .isolation import RunIsolation
 from .lean import LeanBuild, RunCheck, WriteLean
@@ -30,6 +31,7 @@ __all__ = [
     "FindVariants",
     "Grep",
     "LeanBuild",
+    "MineHistory",
     "ReadFile",
     "RunCheck",
     "RunDifferential",
