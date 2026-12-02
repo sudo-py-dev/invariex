@@ -23,7 +23,8 @@ Environment variables
 ``TURSO_AUTH_TOKEN``      Turso auth token
 ``INVARIEX_DB_SYNC``            ``1``/``true`` to use an embedded replica
 ``INVARIEX_DB_ENCRYPTION_KEY``  optional at-rest encryption key for the local file
-``ANTHROPIC_API_KEY``     enables the real Claude agent (else the dry-run agent)
+``ANTHROPIC_API_KEY``     CLI/autonomous scan only: enables the API-driven agent (else
+                          the dry-run agent). Not needed over MCP, where the client drives.
 ``INVARIEX_MODEL``              default LLM model id
 ``INVARIEX_SANDBOX``            auto | bwrap | podman | docker | none (see ``invariex.sandbox``)
 ``INVARIEX_ALLOW_UNSANDBOXED``  ``1`` to run untrusted code with no isolation (off by default)

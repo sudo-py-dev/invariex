@@ -94,20 +94,26 @@ uv run invariex jobs                  # resumable job list
 uv run invariex report <job_id>       # re-emit SARIF + Markdown
 ```
 
-With `ANTHROPIC_API_KEY` set and the LLM extra installed (`uv sync --extra llm`),
-the agent drives `scan` on real code; otherwise a deterministic offline agent
-checks the given `--spec`, so the whole pipeline runs with no network.
+For the standalone CLI (no agent in the loop), set `ANTHROPIC_API_KEY` and install
+the LLM extra (`uv sync --extra llm`) so the agent drives `scan` on real code;
+otherwise a deterministic offline agent checks the given `--spec`, so the whole
+pipeline runs with no network.
 
 ### Connect it to your AI agent
 
-Invariex is an MCP server: plug it into Claude Code, Cursor, and others:
+Invariex is an MCP server: plug it into Claude Code, Cursor, Codex, VS Code,
+Gemini CLI and others. **No API key**: your agent's own model drives the hunt
+through invariex's tools, and invariex still re-runs every reproduction itself
+before anything counts as a finding.
 
 ```bash
-claude mcp add invariex -- invariex mcp
+claude mcp add invariex -- uvx --from git+https://github.com/sudo-py-dev/invariex invariex-mcp
 ```
 
-Full setup for **Claude Code, Claude Desktop, Cursor, Codex, Windsurf, Cline, and
-Zed** is in [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
+Then ask *"hunt for races in this repo with invariex"*, or run `/mcp__invariex__hunt`.
+
+Full setup for **Claude Code, Claude Desktop, Cursor, VS Code, Gemini CLI, Codex,
+Windsurf, Cline, and Zed** is in [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
 
 ### Using it with codehawk
 
