@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from ..tools import ANTHROPIC_TOOL_SCHEMAS, Tool, registry
-from .base import InvestigationResult, ReproSpec
+from .base import InvestigationResult, PatchSpec, ReproSpec
 from .prompts import SYSTEM_PROMPT
 
 
@@ -60,6 +60,8 @@ class ClaudeAgent:
                     payload = {"ok": r.ok, "content": r.content, "data": r.data}
                     if r.data and r.data.get("ok") is False and "trace" in r.data:
                         out.counterexample = r.data
+                    if tu.name == "write_patch" and r.ok and r.data:
+                        out.patch = PatchSpec(r.data["path"], r.data.get("fixed_spec_module", ""))
                     if tu.name == "run_differential" and r.data:
                         out.validation = r.data
                     if tu.name == "write_test" and r.ok:
