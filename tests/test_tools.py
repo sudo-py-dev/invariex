@@ -12,6 +12,7 @@ def test_registry_has_all_tools():
         "lean_build",
         "run_check",
         "run_differential",
+        "run_linearizability",
         "write_test",
         "run_test",
         "write_patch",

@@ -65,6 +65,20 @@ elif mode in ("cases", "diff"):
         rep = run_differential(model, real, generate, n=req["n"], seed=req["seed"],
                                boundary=boundary, compare=getattr(mod, "compare", None))
         print(json.dumps(rep.to_dict(), default=repr))
+elif mode == "lin_plans":
+    from invariex.linearizability import plans_from_module
+    mod = _load(req["module"])
+    print(json.dumps({"plans": plans_from_module(mod, req["rounds"], req["seed"])}, default=list))
+elif mode == "lin":
+    from invariex.linearizability import hunt_module
+    mod = _load(req["module"])
+    try:
+        rep = hunt_module(mod, rounds=req["rounds"], seed=req["seed"],
+                          recorded=req.get("histories"))
+    except ValueError as e:
+        print(json.dumps({"error": str(e)}))
+        raise SystemExit(0)
+    print(json.dumps(rep.to_dict(), default=repr))
 """
 
 
@@ -150,6 +164,35 @@ def sandbox_diff(
     )
 
 
+def sandbox_lin_plans(
+    module: str, workdir: str, rounds: int, seed: int, policy: SandboxPolicy | None
+) -> list[Any]:
+    """Operation plans from a linearizability harness, for an external command to run."""
+    out = _call(
+        {"mode": "lin_plans", "module": module, "rounds": rounds, "seed": seed}, workdir, policy
+    )
+    return out["plans"]
+
+
+def sandbox_lin(
+    module: str,
+    workdir: str,
+    rounds: int,
+    seed: int,
+    policy: SandboxPolicy | None,
+    histories: list[Any] | None = None,
+) -> dict[str, Any]:
+    """Record (or take) histories and check them for linearizability, in the sandbox."""
+    out = _call(
+        {"mode": "lin", "module": module, "rounds": rounds, "seed": seed, "histories": histories},
+        workdir,
+        policy,
+    )
+    if "error" in out and "status" not in out:
+        raise RunnerError(out["error"])
+    return out
+
+
 __all__ = [
     "RunnerError",
     "SandboxUnavailable",
@@ -157,5 +200,7 @@ __all__ = [
     "is_builtin",
     "sandbox_cases",
     "sandbox_diff",
+    "sandbox_lin",
+    "sandbox_lin_plans",
     "sanity_module",
 ]

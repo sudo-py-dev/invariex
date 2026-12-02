@@ -13,7 +13,7 @@
   <a href="https://github.com/astral-sh/uv"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json" alt="uv"></a>
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
   <img src="https://img.shields.io/badge/MCP-ready-7c6cff" alt="MCP ready">
-  <img src="https://img.shields.io/badge/tests-272%20passing-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/tests-293%20passing-brightgreen" alt="Tests">
 </p>
 
 ---
@@ -52,6 +52,7 @@ intent  →  check  →  triage  →  prove  →  fix
 - Lease / consensus revocation bugs
 - Double-charge / double-spend
 - Crash/recovery, retry and failure-path bugs (fsync retry, stale leader)
+- Non-linearizable objects (caches, queues, stores) with **no invariant written at all**
 - …any invariant you can state
 
 </td></tr>
@@ -175,6 +176,7 @@ uv run pytest
 
 **How it works**
 
+0. **Linearizability (no model needed)** - `run_linearizability` calls the real code from several threads at once, records each call's start, end and result, and searches for one one-at-a-time order of those calls that respects real time and explains every result. By default the spec is the code itself run sequentially, so nobody has to state an invariant: if no order exists, the history is a lead (lost update, stale or torn read, double effect). A harness defines `generate(rng)` (one `[op, args]` list per thread) and `make()` + `apply(obj, op, args)`, optionally `init`/`step` for a hand-written spec and `partition(op, args)` to check keys independently; non-Python code plugs in through a command that turns JSON plans into JSON histories. A clean run covers only the schedules that happened, and says so.
 1. **Intent** - write the code's intended behavior as a state-machine model with invariants.
 2. **Validate the model** - `run_differential` runs the model and the real code side by side on seeded random + boundary inputs (Python callable, or any language via a JSON-list stdin/stdout command) and reports every disagreement. Findings state `validated`, `mismatch` or `unvalidated`; a zero-mismatch run is evidence on the sampled inputs, not a proof.
 3. **Check** - bounded model checking: depth-first search over (thread positions, state), visiting each distinct point once, *up to a size limit*; returns the first invariant violation as a trace. If the state budget runs out first the result is `INCONCLUSIVE` (`exhausted=False`), never a clean pass.
@@ -194,6 +196,7 @@ invariex/
   store.py         resumable job store on libSQL / Turso
   checker.py       dependency-free bounded interleaving enumerator
   differential.py  model-vs-code differential testing (seeded, Python or any-language)
+  linearizability.py  record concurrent histories of real code, check them (Wing-Gong/Lowe)
   orchestrator.py  drives the loop; owns the job record
   agent/           tool-use agent: base protocol, LLM loop, offline agent
   tools/           read_file, grep, write_lean, lean_build, run_check,

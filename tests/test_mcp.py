@@ -277,6 +277,7 @@ def test_session_refuses_to_run_client_code_without_a_sandbox(tmp_path, monkeypa
         ("invariex_run_check", {"spec_module": "evil"}),
         ("invariex_check_model_sanity", {"spec_module": "evil"}),
         ("invariex_run_differential", {"module": "evil"}),
+        ("invariex_run_linearizability", {"module": "evil"}),
     ]:
         out = dispatch(name, {"session": sid, **args})
         assert out["isError"] and "refus" in out["content"][0]["text"], (name, out)
