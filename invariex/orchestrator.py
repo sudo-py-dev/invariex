@@ -113,6 +113,9 @@ class Orchestrator:
         # Revisions spend the same budget as agent calls.
         job.calls_used += len(result.revisions)
         leads = result.all_leads()
+        for w in result.warnings:
+            if w not in job.warnings and len(job.warnings) < 100:
+                job.warnings.append(w)
 
         if not leads:
             cand = Candidate(target=target, phase=Phase.DONE)
