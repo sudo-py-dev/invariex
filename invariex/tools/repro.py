@@ -17,6 +17,7 @@ import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ..harness import PLACEHOLDER_MARKER
 from ..sandbox import SandboxPolicy, SandboxUnavailable, copy_tree, run_sandboxed
 from .base import Tool, ToolResult, register
 from .fs import _resolve
@@ -185,6 +186,10 @@ def verify_repro(
             return ReproVerdict(False, f"refusing to run untrusted code: {e}", results)
         if proc.timed_out:
             return ReproVerdict(False, f"run {i + 1} timed out after {timeout}s", results)
+        if PLACEHOLDER_MARKER in proc.output:
+            return ReproVerdict(
+                False, "the test still contains the unfinished scaffold placeholder", results
+            )
         if proc.returncode == 0:
             return ReproVerdict(
                 False, f"run {i + 1} passed: it does not fail on the current code", results
