@@ -30,6 +30,12 @@ def test_rename_without_fsync_is_caught_in_bwrap(tmp_path):
     )
     assert res.ok and res.data["verdict"] == "violation", res.content
     assert "RECOVERY BROKEN" in res.content and "crash states tried" in res.data["bound"]
+    # A violation must be collectable as a lead, which needs a trace and carries the replay.
+    from invariex.agent import Collector
+
+    c = Collector()
+    c.observe("run_crash_points", {"recovery": "python3 recover.py"}, True, res.data)
+    assert len(c.leads) == 1 and c.leads[0].counterexample["op_log"]
 
 
 def test_synced_version_is_recovered_in_bwrap(tmp_path):

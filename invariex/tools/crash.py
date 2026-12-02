@@ -77,7 +77,18 @@ class RunCrashPoints(Tool):
                 f"RECOVERY BROKEN ({bound}): {rep['detail']}.\nRecovery said: "
                 f"{rep.get('recovery_output', '')}\nThis is a lead: write a test that "
                 "reproduces this crash state and asserts recovery. No test, no finding.",
-                {**data, "ok": False, "violated": rep["detail"], "schedule": rep.get("state", "")},
+                {
+                    **data,
+                    "ok": False,
+                    "violated": rep["detail"],
+                    "schedule": rep.get("state", ""),
+                    # One step per recorded op up to the crash, so the lead has a trace.
+                    "trace": [
+                        {"thread": 0, "op": op, "kind": "op"}
+                        for op in rep.get("op_list", [])[: rep.get("prefix", 0)]
+                    ]
+                    or [{"thread": 0, "op": rep.get("state", "crash at start"), "kind": "op"}],
+                },
             )
         label = {"ok": "RECOVERED", "inconclusive": "INCONCLUSIVE"}.get(verdict, str(verdict))
         extra = " Only the enumerated states were tried." if verdict == "ok" else ""
