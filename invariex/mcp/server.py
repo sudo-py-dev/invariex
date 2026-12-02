@@ -122,8 +122,15 @@ def handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:
 
 def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None) -> None:
     """Read newline-delimited JSON-RPC from stdin, write responses to stdout."""
-    stdin = stdin or sys.stdin
-    stdout = stdout or sys.stdout
+    if stdin is None:
+        stdin = sys.stdin
+        # MCP is UTF-8; Windows consoles default to a legacy code page.
+        if hasattr(stdin, "reconfigure"):
+            stdin.reconfigure(encoding="utf-8")
+    if stdout is None:
+        stdout = sys.stdout
+        if hasattr(stdout, "reconfigure"):
+            stdout.reconfigure(encoding="utf-8", newline="\n")
     for line in stdin:
         line = line.strip()
         if not line:

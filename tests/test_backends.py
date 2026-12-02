@@ -58,6 +58,8 @@ def test_tools_degrade_when_backends_are_missing(tmp_path, monkeypatch):
 
 
 def _fake(bin_dir, name, script):
+    if os.name == "nt":
+        pytest.skip("the fake runner is a #!/bin/sh script")
     p = bin_dir / name
     p.write_text("#!/bin/sh\n" + script)
     p.chmod(p.stat().st_mode | stat.S_IEXEC)

@@ -524,3 +524,75 @@ def test_resource_killed_run_is_not_a_repro(repo, monkeypatch, killed):
     tool = repro.RunTest(repo, SandboxPolicy(backend="none", allow_unsandboxed=True))
     out = tool.run("true")
     assert not out.ok and out.data["resource_killed"]
+
+
+# ---- portability (macOS / Windows branches, exercised on any host) -----------
+
+
+def test_windows_env_keeps_what_programs_need_and_drops_secrets(monkeypatch):
+    import invariex.sandbox as sb
+
+    monkeypatch.setattr(sb, "IS_WINDOWS", True)
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+    monkeypatch.setenv("PATHEXT", ".EXE;.BAT")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_secret")
+    env = sb.scrubbed_env()
+    assert env["SYSTEMROOT"] == r"C:\Windows" and env["PATHEXT"] == ".EXE;.BAT"
+    assert "GITHUB_TOKEN" not in env
+
+
+def test_windows_runs_tests_through_cmd_when_unsandboxed(monkeypatch):
+    import invariex.sandbox as sb
+
+    monkeypatch.setattr(sb, "IS_WINDOWS", True)
+    none = SandboxPolicy(backend="none", allow_unsandboxed=True)
+    assert sb.shell_argv("pytest -q", none)[:2] == ["cmd", "/d"]
+    monkeypatch.setattr(sb, "backend_available", lambda n, p: n == "docker")
+    docker = SandboxPolicy(backend="docker", image="img")
+    assert sb.shell_argv("pytest -q", docker) == ["sh", "-c", "pytest -q"]
+    monkeypatch.setattr(sb, "IS_WINDOWS", False)
+    assert sb.shell_argv("pytest -q", none) == ["sh", "-c", "pytest -q"]
+
+
+def test_container_accepts_a_windows_drive_but_not_other_colons(monkeypatch):
+    import invariex.sandbox as sb
+
+    monkeypatch.setattr(sb, "IS_WINDOWS", True)
+    pol = SandboxPolicy(backend="docker", image="img")
+    a = sb._container_argv(pol, "docker", r"C:\Users\me\AppData\Local\Temp\w", ["true"], {})
+    assert r"C:\Users\me\AppData\Local\Temp\w:/work:rw" in a
+    with pytest.raises(SandboxUnavailable):
+        sb._container_argv(pol, "docker", r"C:\w:/etc:rw", ["true"], {})
+
+
+def test_limits_skip_what_the_os_refuses(monkeypatch):
+    import invariex.sandbox as sb
+
+    if sb.resource is None:
+        pytest.skip("no rlimits on this platform")
+    calls = []
+
+    def fake_setrlimit(res, val):
+        calls.append(res)
+        if res == sb.resource.RLIMIT_AS:
+            raise ValueError("not allowed")  # what macOS does
+
+    monkeypatch.setattr(sb.resource, "setrlimit", fake_setrlimit)
+    monkeypatch.setattr(sb.os, "setsid", lambda: None)
+    sb._limits(SandboxPolicy(memory_mb=100))()  # must not raise
+    assert sb.resource.RLIMIT_CPU in calls and sb.resource.RLIMIT_AS in calls
+    monkeypatch.setattr(sb, "IS_WINDOWS", True)
+    assert sb._limits(SandboxPolicy()) is None
+
+
+def test_unsandboxed_run_works_on_this_os(repo):
+    pol = SandboxPolicy(backend="none", allow_unsandboxed=True, timeout=30)
+    r = run_sandboxed([PY, "-c", "import os; print(os.path.isfile('f.txt'))"], repo, pol)
+    assert r.returncode == 0 and r.stdout.strip() == "True", r.output
+    t = time.time()
+    slow = run_sandboxed(
+        [PY, "-c", "import time; time.sleep(60)"],
+        repo,
+        SandboxPolicy(**{**pol.__dict__, "timeout": 2}),
+    )
+    assert slow.timed_out and time.time() - t < 20

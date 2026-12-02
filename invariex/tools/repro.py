@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..harness import PLACEHOLDER_MARKER
-from ..sandbox import SandboxPolicy, SandboxUnavailable, copy_tree, run_sandboxed
+from ..sandbox import SandboxPolicy, SandboxUnavailable, copy_tree, run_sandboxed, shell_argv
 from .base import Tool, ToolResult, register
 from .fs import _resolve
 
@@ -78,7 +78,7 @@ class RunTest(Tool):
             )
         policy = replace(self.policy, timeout=timeout)
         try:
-            proc = run_sandboxed(["sh", "-c", command], self.workdir, policy)
+            proc = run_sandboxed(shell_argv(command, policy), self.workdir, policy)
         except SandboxUnavailable as e:
             return ToolResult(False, f"refusing to run tests: {e}", {"sandbox_unavailable": True})
         if proc.timed_out:
