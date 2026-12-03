@@ -51,6 +51,32 @@
         "verification": "uncovered"
       },
       "provenance": "pinned upstream tags v3.11.9 and v3.11.10; fix merged 2024-12-05, released in 3.11.10 the same day (aiohttp changelog); discovery measured on the pinned trees with lifecycle-aware find_targets: web_fileresponse.py rank 24 on both revisions with identical scores (the fix restructures the file without adding concurrency signals, so the ranker cannot tell the trees apart)"
+    },
+    {
+      "id": "aiohttp_keepalive_race",
+      "title": "Keepalive timeout closed a connection while the next request was arriving",
+      "upstream": "https://github.com/aio-libs/aiohttp",
+      "fix_pr": "https://github.com/aio-libs/aiohttp/pull/9140",
+      "pre": {
+        "ref": "v3.10.5"
+      },
+      "fixed": {
+        "ref": "v3.10.6"
+      },
+      "bug_files": [
+        "aiohttp/web_protocol.py"
+      ],
+      "budget": 5,
+      "verification": {
+        "engine": null,
+        "status": "uncovered",
+        "note": "stale-future race: _process_keepalive checked self._waiter without checking .done(), so a keepalive callback landing between data_received and the waiter's creation closed a live connection; the check and the act are in different callbacks, which no current engine joins"
+      },
+      "expected": {
+        "selected_in_budget": false,
+        "verification": "uncovered"
+      },
+      "provenance": "pinned upstream tags v3.10.5 and v3.10.6; fix released in 3.10.6 (2024-09-24, aiohttp changelog), a one-line self._waiter.done() guard in web_protocol.py; discovery measured on the pinned trees with lifecycle-aware find_targets: web_protocol.py rank 12 on both revisions with identical scores (the fix adds one condition, no concurrency signal)"
     }
   ]
 }
