@@ -80,5 +80,15 @@
       "description": "A crash after the ack and before fsync loses an acknowledged write.",
       "provenance": "written from the description of the bug class; not code from the benchmark"
     }
+  ],
+  "known_gaps": [
+    {
+      "id": "py_cross_function_async",
+      "engine": "asynccheck",
+      "expected": "missed",
+      "description": "Check-then-act over an await, split across a helper: the check is in one method, the write in another.",
+      "provenance": "written from an independent audit case (Dec 2026), not from a benchmark corpus",
+      "gap": "analyze_python reads one function at a time, so the check in get() and the write in _render() are never connected"
+    }
   ]
 }
