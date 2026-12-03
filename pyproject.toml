@@ -4,7 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "invariex"
-version = "0.2.0"
+# The single source of truth for the version is invariex/__init__.py (__version__).
+# scripts/bump_version.py updates it; the release workflow refuses a tag that disagrees.
+dynamic = ["version"]
 description = "An open-source neurosymbolic bug hunter: infer intent, model it, bounded-check it, and prove every finding with a real failing test."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -49,6 +51,9 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
 ]
+
+[tool.hatch.version]
+path = "invariex/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["invariex"]

@@ -20,10 +20,10 @@ jobs:
           python-version: "3.12"
       - name: Check the tag matches the package version
         run: |
-          pkg=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          pkg=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' invariex/__init__.py)
           tag="${GITHUB_REF_NAME#v}"
           if [ "$pkg" != "$tag" ]; then
-            echo "tag $GITHUB_REF_NAME does not match pyproject version $pkg"
+            echo "tag $GITHUB_REF_NAME does not match __version__ $pkg"
             exit 1
           fi
       - name: Build sdist and wheel
