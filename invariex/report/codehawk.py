@@ -75,7 +75,13 @@ def to_codehawk(job: Job) -> dict[str, Any]:
             "reproduction that fails on the unmodified code."
         )
     ]
-    notes += [f"Unproven lead, not scored: {c.target}: {c.description[:140]}" for c in leads]
+    if job.status != "done":
+        notes.append(f"Scan status: {job.status}. Coverage is incomplete.")
+    for candidate in leads:
+        note = f"Unproven lead, not scored: {candidate.target}: {candidate.description[:140]}"
+        if candidate.proof_note:
+            note += f" ({candidate.proof_note})"
+        notes.append(note)
     if job.warnings:
         notes.append(
             f"{len(job.warnings)} line(s) in the repo address an AI reader; "

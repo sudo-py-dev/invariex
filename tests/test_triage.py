@@ -19,6 +19,7 @@ def test_collector_keeps_every_distinct_counterexample():
     col.observe("run_check", {}, True, _ce((0, "a"), (1, "c")))
     col.observe("run_check", {}, True, _ce((0, "a"), (1, "b")))  # duplicate schedule
     assert len(col.leads) == 2
+    assert col.current is col.leads[0]
 
 
 def test_collector_caps_leads():
@@ -26,6 +27,14 @@ def test_collector_caps_leads():
     for i in range(5):
         col.observe("run_check", {}, True, _ce((0, f"op{i}")))
     assert len(col.leads) == 2
+
+
+def test_distinct_initial_violations_survive_an_empty_schedule():
+    col = Collector(max_leads=2)
+    for invariant in ("balance", "ownership", "capacity"):
+        col.observe("run_check", {}, True, {"ok": False, "trace": [], "violated": invariant})
+    assert [lead.counterexample["violated"] for lead in col.leads] == ["balance", "ownership"]
+    assert col.current is None
 
 
 def test_repro_and_patch_attach_to_the_latest_lead():
