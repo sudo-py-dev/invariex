@@ -47,9 +47,11 @@ def test_watcher_waits_for_the_fingerprint_to_settle(tmp_path):
     _touch(root / "pkg" / "a.py", base)
 
     def add(name, offset):
+        # second-sized steps: NTFS rounds mtimes to 100ns, so nanosecond offsets
+        # collapse back to the baseline and the change is invisible on Windows
         p = root / "pkg" / name
         p.write_text("y = 2\n")
-        _touch(p, base + offset)
+        _touch(p, base + offset * 1_000_000_000)
 
     w = IdleWatcher(root, poll=1.0)
     t0 = time.monotonic()
