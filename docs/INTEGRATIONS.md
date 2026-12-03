@@ -56,8 +56,8 @@ Everything below runs the same server. Pick whichever matches how you installed 
 ```bash
 # Installed on your PATH (uv tool install / pipx install / editable checkout):
 invariex mcp
-# or, without installing, straight from GitHub with uv:
-uvx --from git+https://github.com/sudo-py-dev/invariex invariex-mcp
+# or, without installing, straight from PyPI with uv:
+uvx --from invariex invariex-mcp
 # or module form:
 python -m invariex.mcp
 ```
@@ -84,7 +84,7 @@ Optional environment variables (see `invariex/config.py`):
 ```bash
 # Project scope (writes .mcp.json in the repo), launched via uvx:
 claude mcp add invariex -s project -- \
-  uvx --from git+https://github.com/sudo-py-dev/invariex invariex-mcp
+  uvx --from invariex invariex-mcp
 
 # Or if invariex is installed on your PATH:
 claude mcp add invariex -- invariex mcp
@@ -98,7 +98,7 @@ Or commit a `.mcp.json` at the project root so everyone on the team gets it:
     "invariex": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/sudo-py-dev/invariex", "invariex-mcp"]
+      "args": ["--from", "invariex", "invariex-mcp"]
     }
   }
 }
@@ -119,7 +119,7 @@ Windows: `%APPDATA%\Claude\claude_desktop_config.json`):
   "mcpServers": {
     "invariex": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/sudo-py-dev/invariex", "invariex-mcp"]
+      "args": ["--from", "invariex", "invariex-mcp"]
     }
   }
 }
@@ -181,7 +181,7 @@ or edit `~/.codex/config.toml`:
 ```toml
 [mcp_servers.invariex]
 command = "uvx"
-args = ["--from", "git+https://github.com/sudo-py-dev/invariex", "invariex-mcp"]
+args = ["--from", "invariex", "invariex-mcp"]
 ```
 
 ## Windsurf / Cline / Zed and other MCP clients
@@ -193,7 +193,7 @@ server. Use:
 { "command": "invariex", "args": ["mcp"] }
 ```
 
-or the `uvx --from git+https://github.com/sudo-py-dev/invariex invariex-mcp`
+or the `uvx --from invariex invariex-mcp`
 form if `invariex` is not installed globally.
 
 ## Custom bots & LangChain-style agents

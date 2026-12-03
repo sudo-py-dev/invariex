@@ -33,6 +33,7 @@ invariex-mcp = "invariex.mcp.server:main"
 Homepage = "https://github.com/sudo-py-dev/invariex"
 Repository = "https://github.com/sudo-py-dev/invariex"
 Issues = "https://github.com/sudo-py-dev/invariex/issues"
+Changelog = "https://github.com/sudo-py-dev/invariex/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 # Third-party packages the regression benchmark's reproduction tests import
