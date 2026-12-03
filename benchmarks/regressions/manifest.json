@@ -26,6 +26,32 @@
         "verification": "uncovered"
       },
       "provenance": "pinned upstream tags 1.26.15 and 1.26.16; fix diff reviewed; discovery first measured independently (Codex run, Dec 2026: ranks 6 and 8, identical scores across the fix), then re-measured after cross-file lifecycle tracking landed: poolmanager.py rank 4 (pre) / 8 (fixed), connectionpool.py rank 5 (pre) / 6 (fixed); the trees now score differently and both bug files make the budget only on the buggy revision"
+    },
+    {
+      "id": "aiohttp_fileresponse_toctou",
+      "title": "FileResponse raced a replaced file: stat and send spanned an executor boundary",
+      "upstream": "https://github.com/aio-libs/aiohttp",
+      "fix_pr": "https://github.com/aio-libs/aiohttp/pull/10113",
+      "pre": {
+        "ref": "v3.11.9"
+      },
+      "fixed": {
+        "ref": "v3.11.10"
+      },
+      "bug_files": [
+        "aiohttp/web_fileresponse.py"
+      ],
+      "budget": 5,
+      "verification": {
+        "engine": null,
+        "status": "uncovered",
+        "note": "filesystem TOCTOU: the stat and the open/send happened in separate executor calls, so a replaced file changed size between check and use; no current engine models file-state versus use across an await"
+      },
+      "expected": {
+        "selected_in_budget": false,
+        "verification": "uncovered"
+      },
+      "provenance": "pinned upstream tags v3.11.9 and v3.11.10; fix merged 2024-12-05, released in 3.11.10 the same day (aiohttp changelog); discovery measured on the pinned trees with lifecycle-aware find_targets: web_fileresponse.py rank 24 on both revisions with identical scores (the fix restructures the file without adding concurrency signals, so the ranker cannot tell the trees apart)"
     }
   ]
 }
