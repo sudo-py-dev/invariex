@@ -6,6 +6,8 @@ model is hollow, all cheap to detect:
 * the invariant is already false at the start, or can never be false;
 * an op never changes any state, so it does not model the code it stands for;
 * a fault or crash is declared but never fires;
+* a ``reachable`` ("sometimes") property never holds, so the model never gets to the
+  situation it was written to explore;
 * **mutation**: remove one op from the program and re-check. If *no* removal ever
   changes the verdict, the invariant is not constrained by the ops at all. Mutants that
   survive are listed so the agent can see which steps the property does not depend on.
@@ -51,10 +53,15 @@ class SanityReport:
         }
 
 
-def _verdict(model: ConcurrencyModel) -> str:
-    res = check(model, max_states=_MUTANT_STATES)
+def _run(model: ConcurrencyModel):
+    # Only the verdict matters here, so skip turning a trace into a minimal one.
+    return check(model, max_states=_MUTANT_STATES, minimize=False)
+
+
+def _verdict(model: ConcurrencyModel, res=None) -> str:
+    res = res if res is not None else _run(model)
     if not res.ok:
-        return "counterexample"  # an invariant violation or a deadlock
+        return "counterexample"  # an invariant violation, a deadlock or a livelock
     return "ok" if res.exhausted else "inconclusive"
 
 
@@ -106,7 +113,7 @@ def _observed(model: ConcurrencyModel):
         faults=[fault_probe(f) for f in model.faults],
         invariant=inv,
     )
-    check(probed, max_states=_MUTANT_STATES)
+    check(probed, max_states=_MUTANT_STATES, minimize=False, liveness=False)
     return changed, ran, fired, jumped[0]
 
 
@@ -116,7 +123,16 @@ def sanity_check(model: ConcurrencyModel) -> SanityReport:
         rep.issues.append(
             {"kind": "initial-violation", "detail": "invariant is false before any step"}
         )
-    rep.baseline = _verdict(model)
+    base = _run(model)
+    rep.baseline = _verdict(model, base)
+    if rep.baseline == "ok":
+        for name in base.unreached:
+            rep.issues.append(
+                {
+                    "kind": "unreached-property",
+                    "detail": f"reachable property '{name}' never held in any schedule",
+                }
+            )
     changed, ran, fired, jumped = _observed(model)
     names = {e[0] for e in model.ops} | {e[0] for p in (model.programs or []) for e in p}
     for n in sorted(names):

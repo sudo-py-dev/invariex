@@ -53,6 +53,7 @@ intent  →  check  →  triage  →  prove  →  fix
 - Double-charge / double-spend
 - Crash/recovery, retry and failure-path bugs (fsync retry, stale leader)
 - Non-linearizable objects (caches, queues, stores) with **no invariant written at all**
+- Deadlocks, and livelocks in retry loops (checked under weak fairness)
 - …any invariant you can state
 
 </td></tr>
@@ -83,10 +84,19 @@ breaks the invariant.
 <summary>Real output, unedited</summary>
 
 ```text
-$ invariex check toctou
+$ invariex check toctou --trace
 COUNTEREXAMPLE (TOCTOU: resource created more than once) within N<=2 threads, K<=2 ops/thread
-  schedule: T0:check_absent -> T1:check_absent -> T0:create -> T1:create
+  schedule: T0:check_absent -> T1:check_absent -> T1:create -> T0:create
+  preemptions: 1, steps: 4 (minimal: fewest preemptions, then fewest steps)
+  1. T0:check_absent   ok_to_create: {0: False, 1: False} -> {0: True, 1: False}
+  2. T1:check_absent   ok_to_create: {0: True, 1: False} -> {0: True, 1: True}
+  3. T1:create   exists: False -> True; creates: 0 -> 1
+  4. T0:create   creates: 1 -> 2
 ```
+
+The schedule is the *easiest* one that breaks the invariant: the fewest preemptive
+context switches, then the fewest steps. `--trace` prints each step with only the state
+it changed.
 
 The checker exits non-zero when it finds a counterexample, so this slots into CI.
 
@@ -241,7 +251,7 @@ uv run pytest
 0. **Linearizability (no model needed)** - `run_linearizability` calls the real code from several threads at once, records each call's start, end and result, and searches for one one-at-a-time order of those calls that respects real time and explains every result. By default the spec is the code itself run sequentially, so nobody has to state an invariant: if no order exists, the history is a lead (lost update, stale or torn read, double effect). A harness defines `generate(rng)` (one `[op, args]` list per thread) and `make()` + `apply(obj, op, args)`, optionally `init`/`step` for a hand-written spec and `partition(op, args)` to check keys independently; non-Python code plugs in through a command that turns JSON plans into JSON histories. A clean run covers only the schedules that happened, and says so.
 1. **Intent** - write the code's intended behavior as a state-machine model with invariants.
 2. **Validate the model** - `run_differential` runs the model and the real code side by side on seeded random + boundary inputs (Python callable, or any language via a JSON-list stdin/stdout command) and reports every disagreement. Findings state `validated`, `mismatch` or `unvalidated`; a zero-mismatch run is evidence on the sampled inputs, not a proof.
-3. **Check** - bounded model checking: depth-first search over (thread positions, state), visiting each distinct point once, *up to a size limit*; returns the first invariant violation as a trace. If the state budget runs out first the result is `INCONCLUSIVE` (`exhausted=False`), never a clean pass.
+3. **Check** - bounded model checking: depth-first search over (thread positions, state), visiting each distinct point once, *up to a size limit*. A violation is then re-searched cheapest-first for the schedule with the **fewest preemptions, then the fewest steps** (CHESS context bounding + TLC's shortest trace), so the lead is the easiest one to read and reproduce. If the state budget runs out first the result is `INCONCLUSIVE` (`exhausted=False`), never a clean pass, but it still states a real bound: **every schedule with at most 2 preemptions** (`--preemption-bound`) is checked exhaustively before PCT sampling. Models with retry loops (a backward `goto`) also get a **livelock** search: a cycle a weakly fair scheduler could repeat forever is reported as a `LIVELOCK` lasso (prefix, then the repeating steps). A model may declare `reachable={"name": predicate}` ("sometimes" properties, as in Antithesis); one that never holds turns a clean run into `VACUOUS` (exit 1), because the model never got where the bug lives.
 4. **Triage** - a counterexample is a *lead*, not a bug (misread → revise the model; real → candidate). Every distinct counterexample per target is kept and triaged on its own (up to `INVARIEX_MAX_LEADS`, default 5); each model revision is logged with its reason and counts against a budget (`INVARIEX_MAX_REVISIONS`, default 5), after which the agent must stop and report.
 5. **Prove** - write a deterministic test that reproduces it. No test, no finding: the orchestrator re-runs the reproduction command itself (3 runs by default, `INVARIEX_REPRO_RUNS`) and accepts it only if it fails identically every time on the unmodified code. A model-only counterexample is listed as an unproven lead, never a finding.
 6. **Fix** - propose a minimal patch. The orchestrator applies it to a throwaway copy of the repo (your tree is never touched), rejects it if it edits the reproduction test, and requires the reproduction to flip from fail to pass (and the fixed model to pass the check, if given). Only a verified patch is attached to the finding; otherwise the report says the fix is unverified.
@@ -256,7 +266,9 @@ invariex/
   models.py        Job, Candidate, Finding, Severity, ImpactClass, Phase
   serialize.py     domain <-> JSON wire format
   store.py         resumable job store on libSQL / Turso
-  checker.py       dependency-free bounded interleaving enumerator
+  checker.py       dependency-free bounded interleaving enumerator: symmetry reduction,
+                   minimal (fewest-preemption) traces, preemption bounding, PCT,
+                   weak-fairness livelock search, `reachable` vacuity properties
   differential.py  model-vs-code differential testing (seeded, Python or any-language)
   linearizability.py  record concurrent histories of real code, check them (Wing-Gong/Lowe)
   orchestrator.py  drives the loop; owns the job record

@@ -82,6 +82,12 @@ def _schedule_comment(steps: list[dict[str, Any]], prefix: str) -> str:
         if s["kind"] == "deadlock":
             lines.append(f"{prefix}   {i}. DEADLOCK: no thread can move")
             continue
+        if s["kind"] == "cycle":
+            lines.append(f"{prefix}   {i}. --- the steps below repeat forever ---")
+            continue
+        if s["kind"] == "livelock":
+            lines.append(f"{prefix}   {i}. LIVELOCK: back to the start of the cycle")
+            continue
         who = f"thread {s['thread']}" if s["kind"] == "op" else f"environment ({s['kind']})"
         lines.append(f"{prefix}   {i}. {who}: {s['op']}")
     return "\n".join(lines)

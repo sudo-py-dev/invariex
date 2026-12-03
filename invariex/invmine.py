@@ -244,7 +244,7 @@ def check_candidates(model: Any, cands: list[Candidate], max_states: int = 200_0
         m = replace(copy.copy(model), invariant=predicate(c), invariant_desc=c.detail or c.expr)
         res = check(m, max_states=max_states)
         row = {"candidate": c.id, "expr": c.expr, "verdict": res.verdict, "bound": res.bound}
-        if res.verdict in ("violation", "deadlock"):
+        if res.verdict in ("violation", "deadlock", "livelock"):
             row["schedule"] = format_schedule(res.trace)
             row["trace"] = res.trace
         rows.append(row)
