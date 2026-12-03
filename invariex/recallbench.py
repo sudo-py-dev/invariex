@@ -23,6 +23,26 @@ ROOT = Path(__file__).resolve().parent.parent / "benchmarks" / "recall"
 
 
 @dataclass
+class GapResult:
+    """A bug shape an engine is expected to miss (or falsely flag) today.
+
+    The expected outcome is asserted, so CI notices when an engine changes on the
+    case in either direction. An engine that starts catching a gap case should
+    have the case promoted to the recall set in the same PR.
+    """
+
+    id: str
+    engine: str
+    expected: str  # "missed" or "false_positive"
+    observed: str  # "missed", "found" or "false_positive"
+    detail: str = ""
+
+    @property
+    def as_expected(self) -> bool:
+        return self.observed == self.expected
+
+
+@dataclass
 class CaseResult:
     id: str
     engine: str
@@ -86,6 +106,40 @@ def run_all(root: Path = ROOT, only: set[str] | None = None) -> list[CaseResult]
     return out
 
 
+def run_gaps(root: Path = ROOT) -> list[GapResult]:
+    """Run the known-gap cases and compare each outcome with what the engine does today."""
+    manifest = json.loads((root / "manifest.json").read_text())
+    out = []
+    for g in manifest.get("known_gaps", []):
+        d = root / "cases" / g["id"]
+        found_pre = detect(g["engine"], d / "pre.py")
+        flagged_fixed = detect(g["engine"], d / "fixed.py")
+        if flagged_fixed:
+            observed = "false_positive"
+        elif found_pre:
+            observed = "found"
+        else:
+            observed = "missed"
+        out.append(GapResult(g["id"], g["engine"], g["expected"], observed, g.get("gap", "")))
+    return out
+
+
+def format_gaps(gaps: list[GapResult]) -> str:
+    if not gaps:
+        return ""
+    rows = [
+        "",
+        "known gaps (asserted at today's behavior; CHANGED means the engine moved):",
+    ]
+    for g in gaps:
+        status = "as expected" if g.as_expected else "CHANGED"
+        rows.append(
+            f"{g.id:<30} {g.engine:<14} expected {g.expected:<15} "
+            f"observed {g.observed:<15} {status}"
+        )
+    return "\n".join(rows)
+
+
 def recall(results: list[CaseResult]) -> float:
     return sum(r.found_pre for r in results) / len(results) if results else 0.0
 
@@ -106,9 +160,19 @@ def format_table(results: list[CaseResult]) -> str:
 def main() -> int:  # pragma: no cover
     res = run_all()
     print(format_table(res))
+    gaps = run_gaps()
+    print(format_gaps(gaps))
     base = json.loads((ROOT / "baseline.json").read_text())
     ok = recall(res) >= base["min_recall"] and not any(r.flagged_fixed for r in res)
-    return 0 if ok else 1
+    changed = [g for g in gaps if not g.as_expected]
+    if changed:
+        print()
+        print("gap outcomes changed: " + ", ".join(g.id for g in changed))
+        print(
+            "if the engine now catches a case, promote it to the recall set; "
+            "if it regressed, fix the engine."
+        )
+    return 0 if ok and not changed else 1
 
 
 if __name__ == "__main__":  # pragma: no cover

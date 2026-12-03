@@ -13,3 +13,14 @@ tests is included; the real corpora are Go, Java and C/OpenMP and were not avail
 The checker cases give the engine a hand-written model, so they measure the checker and not
 the LLM step that writes models. This guards the deterministic engines against regressions.
 It says nothing about recall on real code.
+
+## Known gaps
+
+`known_gaps` in the manifest lists bug shapes an engine is expected to miss or falsely
+flag today, each with its current outcome asserted, so CI notices when the engine moves
+in either direction. When an engine starts catching a gap case, promote the case to the
+recall set in the same PR.
+
+- `py_cross_function_async` (asynccheck, expected: missed): check-then-act over an await
+  with the write in a helper. `analyze_python` reads one function at a time, so the check
+  in `get()` and the write in `_render()` are never connected.
