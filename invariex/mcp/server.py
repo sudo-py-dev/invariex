@@ -25,6 +25,7 @@ from typing import Any, TextIO
 
 from .. import __version__
 from .handlers import TOOLS, dispatch
+from .reload import RESTART_EXIT, IdleWatcher
 
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -173,9 +174,19 @@ def _client_gone(e: OSError) -> bool:
 
 
 def serve_stdio(
-    stdin: TextIO | None = None, stdout: TextIO | None = None, *, metadata_only: bool = False
-) -> None:
-    """Read newline-delimited JSON-RPC from stdin, write responses to stdout."""
+    stdin: TextIO | None = None,
+    stdout: TextIO | None = None,
+    *,
+    metadata_only: bool = False,
+    watch: IdleWatcher | None = None,
+) -> int:
+    """Read newline-delimited JSON-RPC from stdin, write responses to stdout.
+
+    With ``watch``, the package fingerprint is checked between messages (never
+    mid-dispatch: the loop is synchronous). Once the watcher reports a settled change,
+    the pending request gets a "restarting" error and the loop exits with
+    ``RESTART_EXIT`` so a supervisor can respawn the server on the new code.
+    """
     if stdin is None:
         stdin = sys.stdin
         # MCP is UTF-8; Windows consoles default to a legacy code page.
@@ -196,6 +207,20 @@ def serve_stdio(
                 stdout.write(json.dumps(_error(None, -32700, "parse error")) + "\n")
                 stdout.flush()
                 continue
+            if watch is not None and watch.changed():
+                if isinstance(msg, dict) and msg.get("id") is not None:
+                    stdout.write(
+                        json.dumps(
+                            _error(
+                                msg["id"],
+                                -32000,
+                                "invariex updated on disk; server restarting, retry the call",
+                            )
+                        )
+                        + "\n"
+                    )
+                    stdout.flush()
+                return RESTART_EXIT
             response = handle_message(msg, metadata_only=metadata_only)
             if response is not None:
                 stdout.write(json.dumps(response) + "\n")
@@ -214,13 +239,46 @@ def serve_stdio(
                     os.close(fd)
             except (OSError, ValueError):
                 pass
+    return 0
+
+
+def supervise(metadata_only: bool = False) -> int:
+    """Run the server as a child and respawn it when it exits for a code change.
+
+    The child inherits this process's stdio, so the client's pipe stays open across a
+    respawn and the client never sees a disconnect. In-memory sessions do not survive;
+    the agent's next call gets an unknown-session error and starts a fresh session.
+    """
+    import subprocess
+
+    cmd = [sys.executable, "-m", "invariex.mcp", "--restart-on-change"]
+    if metadata_only:
+        cmd.append("--metadata-only")
+    while True:
+        proc = subprocess.run(cmd, check=False)  # inherits stdin/stdout
+        if proc.returncode != RESTART_EXIT:
+            return proc.returncode
+        print("invariex: code changed on disk, restarting MCP server", file=sys.stderr)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the Invariex MCP server over stdio.")
     parser.add_argument("--metadata-only", action="store_true", help="serve the read-only catalogs")
-    serve_stdio(metadata_only=parser.parse_args().metadata_only)
-    return 0
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="supervise: restart the server at idle when the installed code changes",
+    )
+    parser.add_argument(
+        "--restart-on-change",
+        action="store_true",
+        help=argparse.SUPPRESS,  # used by the supervisor child
+    )
+    args = parser.parse_args()
+    if args.watch:
+        return supervise(metadata_only=args.metadata_only)
+    watcher = IdleWatcher() if args.restart_on_change else None
+    return serve_stdio(metadata_only=args.metadata_only, watch=watcher)
 
 
 if __name__ == "__main__":

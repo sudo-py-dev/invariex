@@ -223,11 +223,16 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_mcp(_: argparse.Namespace) -> int:
-    from .mcp import serve_stdio
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    import sys
 
-    serve_stdio()
-    return 0
+    from .mcp.server import main as mcp_main
+
+    argv = ["invariex-mcp"]
+    if getattr(args, "watch", False):
+        argv.append("--watch")
+    sys.argv = argv
+    return mcp_main()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -299,6 +304,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(func=_cmd_report)
 
     m = sub.add_parser("mcp", help="run the MCP server over stdio")
+    m.add_argument(
+        "--watch",
+        action="store_true",
+        help="restart the server at idle when the installed code changes",
+    )
     m.set_defaults(func=_cmd_mcp)
     return p
 
