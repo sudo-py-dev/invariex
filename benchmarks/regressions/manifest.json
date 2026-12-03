@@ -42,15 +42,14 @@
       ],
       "budget": 5,
       "verification": {
-        "engine": null,
-        "status": "uncovered",
-        "note": "filesystem TOCTOU: the stat and the open/send happened in separate executor calls, so a replaced file changed size between check and use; no current engine models file-state versus use across an await"
+        "engine": "fstoctou"
       },
       "expected": {
         "selected_in_budget": false,
-        "verification": "uncovered"
+        "fail_on_old": true,
+        "pass_on_fixed": true
       },
-      "provenance": "pinned upstream tags v3.11.9 and v3.11.10; fix merged 2024-12-05, released in 3.11.10 the same day (aiohttp changelog); discovery measured on the pinned trees with lifecycle-aware find_targets: web_fileresponse.py rank 24 on both revisions with identical scores (the fix restructures the file without adding concurrency signals, so the ranker cannot tell the trees apart)"
+      "provenance": "pinned upstream tags v3.11.9 and v3.11.10; fix merged 2024-12-05, released in 3.11.10 the same day (aiohttp changelog); discovery measured on the pinned trees with lifecycle-aware find_targets: web_fileresponse.py rank 24 on both revisions with identical scores (the fix restructures the file without adding concurrency signals, so the ranker cannot tell the trees apart); verification closed by the fstoctou engine: v3.11.9's prepare stats the path in one executor hop (line 195) and opens it in a later one (line 350), flagged; v3.11.10 stats and opens in one executor call and reads clean; a precision sweep over all four cached upstream trees flags only web_fileresponse.py in the pre-fix revisions, which genuinely carried the same pattern"
     },
     {
       "id": "aiohttp_keepalive_race",
