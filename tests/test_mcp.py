@@ -1,6 +1,8 @@
 import io
 import json
 
+import pytest
+
 from invariex.mcp import dispatch, handle_message, serve_stdio
 from invariex.mcp.handlers import TOOLS
 
@@ -58,6 +60,13 @@ def test_dispatch_check_counterexample():
 def test_dispatch_check_missing_arg():
     out = dispatch("invariex_check", {})
     assert out["isError"] is True
+
+
+@pytest.mark.parametrize("bound", [-1, 0, False, 1.5, "2"])
+def test_dispatch_check_rejects_invalid_thread_bound(bound):
+    out = dispatch("invariex_check", {"spec": "toctou", "max_threads": bound})
+    assert out["isError"] is True
+    assert "positive integer" in out["content"][0]["text"]
 
 
 def test_dispatch_unknown_tool():
@@ -118,13 +127,17 @@ def test_stdio_recovers_after_invalid_messages():
     requests = [
         [],
         {"id": 1, "method": "initialize", "params": "invalid"},
+        {"id": 3, "method": "prompts/get", "params": {"name": "hunt", "arguments": [1]}},
         {"id": 2, "method": "ping"},
     ]
     out = io.StringIO()
     serve_stdio(stdin=io.StringIO("\n".join(map(json.dumps, requests))), stdout=out)
-    invalid_request, invalid_params, ping = map(json.loads, out.getvalue().splitlines())
+    invalid_request, invalid_params, invalid_prompt, ping = map(
+        json.loads, out.getvalue().splitlines()
+    )
     assert invalid_request["error"]["code"] == -32600
     assert invalid_params["error"]["code"] == -32602
+    assert invalid_prompt["error"]["code"] == -32602
     assert ping["result"] == {}
 
 

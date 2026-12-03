@@ -198,7 +198,7 @@ test('{ident}', async () => {{
     return Scaffold(
         "javascript",
         f"test/repro_{ident}.test.mjs",
-        f"node --test test/repro_{ident}.test.mjs",
+        f"node test/repro_{ident}.test.mjs",
         src,
         "Needs Node 18+. For TypeScript, compile first or run via tsx and adjust the command.",
     )

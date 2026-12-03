@@ -110,11 +110,14 @@ def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
     spec = args.get("spec")
     if not spec:
         return _text("missing required argument: spec", is_error=True)
+    max_threads = args.get("max_threads")
+    if max_threads is not None and (type(max_threads) is not int or max_threads < 1):
+        return _text("max_threads must be a positive integer", is_error=True)
     try:
         model = load_model(spec)
     except (ImportError, ValueError) as e:
         return _text(f"cannot load spec '{spec}': {e}", is_error=True)
-    res = check(model, max_threads=args.get("max_threads"))
+    res = check(model, max_threads=max_threads)
     if res.ok:
         if not res.exhausted:
             return _text(
@@ -148,12 +151,15 @@ def _tool_scan(args: dict[str, Any]) -> dict[str, Any]:
             is_error=True,
         )
     orch = Orchestrator(settings=settings)
-    job = orch.create_job(
-        repo_path=repo,
-        hint=args.get("hint", ""),
-        budget_calls=int(args.get("budget", 50)),
-    )
-    orch.run(job, spec_module=args.get("spec"))
+    try:
+        job = orch.create_job(
+            repo_path=repo,
+            hint=args.get("hint", ""),
+            budget_calls=int(args.get("budget", 50)),
+        )
+        orch.run(job, spec_module=args.get("spec"))
+    finally:
+        orch.store.close()
     lines = [
         f"job {job.id} - status {job.status}",
         f"candidates: {len(job.candidates)}  proven findings: {len(job.findings)}",

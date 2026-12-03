@@ -13,7 +13,7 @@ from ..untrusted import scan, wrap
 from .base import Tool, ToolResult, register
 
 
-def _resolve(workdir: str, rel: str) -> Path:
+def _resolve(workdir: str | Path, rel: str | Path) -> Path:
     base = Path(workdir).resolve()
     target = (base / rel).resolve()
     if base != target and base not in target.parents:
@@ -75,15 +75,19 @@ class Grep(Tool):
         base = Path(self.workdir).resolve()
         hits: list[str] = []
         for f in base.rglob(glob):
-            if not f.is_file() or ".git" in f.parts:
+            rel = f.relative_to(base)
+            if ".git" in rel.parts:
                 continue
             try:
-                for n, line in enumerate(f.read_text("utf-8", "replace").splitlines(), 1):
+                target = _resolve(base, rel)
+                if ".git" in target.relative_to(base).parts or not target.is_file():
+                    continue
+                for n, line in enumerate(target.read_text("utf-8", "replace").splitlines(), 1):
                     if rx.search(line):
-                        hits.append(f"{f.relative_to(base).as_posix()}:{n}: {line.strip()}")
+                        hits.append(f"{rel.as_posix()}:{n}: {line.strip()}")
                         if len(hits) >= max_results:
                             return self._done(hits, {"truncated": True})
-            except OSError:
+            except (OSError, ValueError, RuntimeError):
                 continue
         return self._done(hits, {"count": len(hits)})
 

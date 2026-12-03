@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from invariex.agent.base import Collector
 from invariex.agent.prompts import SYSTEM_PROMPT
 from invariex.models import Job
@@ -42,6 +44,19 @@ def test_read_file_and_grep_fence_and_report(tmp_path):
     g = registry["grep"](str(tmp_path)).run(pattern="assistant")
     assert "untrusted_repo_content" in g.content and g.data["injection"]
     assert registry["grep"](str(tmp_path)).run(pattern="zzz").content == "(no matches)"
+
+
+def test_grep_keeps_repo_relative_name_for_internal_symlink(tmp_path):
+    (tmp_path / "source.txt").write_text("sample text\n")
+    try:
+        (tmp_path / "alias.txt").symlink_to("source.txt")
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+    result = registry["grep"](str(tmp_path)).run(pattern="sample", glob="alias.txt")
+
+    assert result.ok
+    assert "alias.txt:1: sample text" in result.content
 
 
 def test_collector_collects_warnings_and_report_shows_them():

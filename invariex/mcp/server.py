@@ -135,7 +135,10 @@ def handle_message(msg: Any, *, metadata_only: bool = False) -> dict[str, Any] |
     if method == "prompts/list" and not metadata_only:
         return _result(msg_id, {"prompts": PROMPTS})
     if method == "prompts/get" and not metadata_only:
-        prompt = _prompt_get(params.get("name", ""), params.get("arguments") or {})
+        arguments = params.get("arguments", {})
+        if not isinstance(arguments, dict):
+            return _error(msg_id, -32602, "prompt arguments must be an object")
+        prompt = _prompt_get(params.get("name", ""), arguments)
         if prompt is None:
             return _error(msg_id, -32602, f"unknown prompt: {params.get('name')}")
         return _result(msg_id, prompt)
@@ -184,7 +187,7 @@ def serve_stdio(
                 continue
             try:
                 msg = json.loads(line)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 stdout.write(json.dumps(_error(None, -32700, "parse error")) + "\n")
                 stdout.flush()
                 continue
@@ -199,7 +202,11 @@ def serve_stdio(
         # devnull so the interpreter's final flush does not raise again.
         if stdout is sys.stdout:
             try:
-                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+                fd = os.open(os.devnull, os.O_WRONLY)
+                try:
+                    os.dup2(fd, sys.stdout.fileno())
+                finally:
+                    os.close(fd)
             except (OSError, ValueError):
                 pass
 
