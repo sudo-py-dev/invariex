@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Invariex" width="460">
+  <img src="https://raw.githubusercontent.com/sudo-py-dev/invariex/main/assets/logo.svg" alt="Invariex" width="460">
 </p>
 
 <p align="center">
@@ -163,7 +163,7 @@ claude mcp add invariex -- uvx --from git+https://github.com/sudo-py-dev/invarie
 Then ask *"hunt for races in this repo with invariex"*, or run `/mcp__invariex__hunt`.
 
 Full setup for **Claude Code, Claude Desktop, Cursor, VS Code, Gemini CLI, Codex,
-Windsurf, Cline, and Zed** is in [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
+Windsurf, Cline, and Zed** is in [`docs/INTEGRATIONS.md`](https://github.com/sudo-py-dev/invariex/blob/main/docs/INTEGRATIONS.md).
 
 ### Using it with codehawk
 
@@ -224,9 +224,9 @@ pass on fixed (is it clean once fixed). The suite asserts today's measured
 behavior, so CI fails when capability moves in *either* direction, and legs no
 engine covers yet report *uncovered*: an honest zero, not a skipped row. It runs
 on every push to main and weekly
-([workflow](.github/workflows/bench.yml)); the cases and their measured
+([workflow](https://github.com/sudo-py-dev/invariex/blob/main/.github/workflows/bench.yml)); the cases and their measured
 provenance live in
-[`benchmarks/regressions/`](benchmarks/regressions/README.md).
+[`benchmarks/regressions/`](https://github.com/sudo-py-dev/invariex/blob/main/benchmarks/regressions/README.md).
 
 <!-- regressbench:table:start -->
 | Case | Bug | Versions | Discovery | Fail on old | Pass on fixed |
