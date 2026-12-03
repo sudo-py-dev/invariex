@@ -45,6 +45,15 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             print(f"refusing to scan: {e}", file=sys.stderr)
             return 2
         print(f"sandbox: {backend}")
+    if not settings.llm_available and not args.spec:
+        print(
+            "scan found no ANTHROPIC_API_KEY and no --spec, so no model would be checked "
+            "and the report would be an empty clean bill. Refusing to run. Options: set "
+            "ANTHROPIC_API_KEY, run the MCP server (`invariex mcp`, no key needed, your "
+            "agent drives the hunt), or pass a built-in --spec (see `invariex specs`).",
+            file=sys.stderr,
+        )
+        return 2
     orch = Orchestrator(settings=settings)
     print(f"db: {settings.db.describe}")
     job = orch.create_job(

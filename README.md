@@ -123,7 +123,8 @@ uv run invariex report <job_id>       # re-emit SARIF + Markdown
 For the standalone CLI (no agent in the loop), set `ANTHROPIC_API_KEY` and install
 the LLM extra (`uv sync --extra llm`) so the agent drives `scan` on real code;
 otherwise a deterministic offline agent checks the given `--spec`, so the whole
-pipeline runs with no network.
+pipeline runs with no network. With neither a key nor `--spec`, `scan` refuses to
+run: it will not report "no bugs" for code it never checked.
 
 ### Connect it to your AI agent
 

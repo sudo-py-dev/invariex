@@ -19,6 +19,48 @@ def test_specs_lists_builtins(capsys):
     assert "toctou" in out and "lost_update" in out
 
 
+def test_scan_without_key_or_spec_refuses(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    rc = main(
+        [
+            "--db",
+            str(tmp_path / "state.db"),
+            "scan",
+            str(tmp_path),
+            "--out",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "ANTHROPIC_API_KEY" in err
+    assert "--spec" in err
+    assert "Refusing" in err
+
+
+def test_scan_dry_run_report_names_no_model(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    db = tmp_path / "state.db"
+    rc = main(
+        [
+            "--db",
+            str(db),
+            "scan",
+            str(tmp_path),
+            "--hint",
+            "double charge",
+            "--spec",
+            "invariex.specs.lease_double_charge",
+            "--out",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert rc == 0
+    md = (tmp_path / "out" / "invariex-report.md").read_text()
+    assert "none (offline dry-run agent)" in md
+    assert "claude-opus" not in md
+
+
 def test_scan_dry_run_reports_lead_not_finding(tmp_path, capsys):
     db = tmp_path / "state.db"
     rc = main(
