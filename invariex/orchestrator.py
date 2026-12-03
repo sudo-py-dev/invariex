@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from .agent import Agent, Lead, PatchSpec, ReproSpec, build_agent
+from .agent.dryrun import DryRunAgent
 from .checker import format_schedule
 from .config import Settings
 from .models import Candidate, Finding, ImpactClass, Job, Phase
@@ -94,6 +95,10 @@ class Orchestrator:
             max_leads=self.settings.max_leads,
             policy=self.settings.sandbox,
         )
+        if isinstance(agent, DryRunAgent):
+            # Never let the report name a model that did not run.
+            job.model_version = "none (offline dry-run agent)"
+
         targets = job.target_modules or self._auto_targets(job)
         try:
             queue = list(targets)
