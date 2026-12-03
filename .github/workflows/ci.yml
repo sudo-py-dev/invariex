@@ -187,18 +187,39 @@ jobs:
           INVARIEX_TEST_REQUIRE_SANDBOX: bwrap,cgroup
         run: uv run pytest tests/test_sandbox.py tests/test_seccomp.py -rs
 
+  # PyPI-readiness: build the sdist and wheel and smoke-test a clean install of the
+  # wheel. Publishing itself stays manual; this job only proves the artifacts work.
+  dist:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Install the wheel into a clean venv and smoke-test it
+        run: |
+          uv venv /tmp/distcheck
+          uv pip install --python /tmp/distcheck/bin/python dist/invariex-*.whl
+          /tmp/distcheck/bin/invariex specs | grep -q toctou
+          /tmp/distcheck/bin/python -c "import invariex"
+
   # Single gate for branch protection. Fails if plan did not succeed or any job that was
   # due failed or was cancelled; passes when a tier was correctly skipped (heavy tier off,
   # or a docs-only PR).
   ci-ok:
-    needs: [plan, test, sandbox]
+    needs: [plan, test, dist, sandbox]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check results
         env:
-          RESULTS: ${{ needs.plan.result }} ${{ needs.test.result }} ${{ needs.sandbox.result }}
+          RESULTS: ${{ needs.plan.result }} ${{ needs.test.result }} ${{ needs.dist.result }} ${{ needs.sandbox.result }}
         run: |
-          echo "plan test sandbox: $RESULTS"
+          echo "plan test dist sandbox: $RESULTS"
           case "$RESULTS" in success\ *) ;; *) exit 1 ;; esac
           case "$RESULTS" in *failure*|*cancelled*) exit 1 ;; esac
