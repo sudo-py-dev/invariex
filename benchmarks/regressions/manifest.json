@@ -77,6 +77,32 @@
         "verification": "uncovered"
       },
       "provenance": "pinned upstream tags v3.10.5 and v3.10.6; fix released in 3.10.6 (2024-09-24, aiohttp changelog), a one-line self._waiter.done() guard in web_protocol.py; discovery measured on the pinned trees with lifecycle-aware find_targets: web_protocol.py rank 12 on both revisions with identical scores (the fix adds one condition, no concurrency signal)"
+    },
+    {
+      "id": "redis_token_manager_startup",
+      "title": "Credential token renewal raced the event loop starting in its thread",
+      "upstream": "https://github.com/redis/redis-py",
+      "fix_pr": "https://github.com/redis/redis-py/pull/3897",
+      "pre": {
+        "ref": "v7.1.1"
+      },
+      "fixed": {
+        "ref": "v7.2.0"
+      },
+      "bug_files": [
+        "redis/auth/token_manager.py"
+      ],
+      "budget": 5,
+      "verification": {
+        "engine": null,
+        "status": "uncovered",
+        "note": "cross-thread loop startup: call_later ran before run_forever in the new thread, so the first token renewal could schedule onto a loop that was not running yet; the race is between a thread start and a loop call, which no current engine models"
+      },
+      "expected": {
+        "selected_in_budget": false,
+        "verification": "uncovered"
+      },
+      "provenance": "pinned upstream tags v7.1.1 and v7.2.0; fix listed in the v7.2.0 release notes (#3897), single-file diff in redis/auth/token_manager.py; security-adjacent: the raced code renews auth tokens; discovery measured on the pinned trees with lifecycle-aware find_targets: token_manager.py rank 16 (pre) / 17 (fixed) with identical scores (the fix restructures thread startup, no concurrency signal)"
     }
   ]
 }
