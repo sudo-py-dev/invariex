@@ -210,12 +210,50 @@ def format_table(results: list[CaseResult]) -> str:
     return "\n".join(rows)
 
 
+def format_readme_table(manifest: dict) -> str:
+    """Markdown table of the cases, generated from the manifest alone.
+
+    Network-free on purpose: a test regenerates this and compares it against the
+    block in the README, so the published table can never drift from the
+    asserted expectations. A case reports what the benchmark asserts today,
+    including honest misses and uncovered verification legs.
+    """
+    lines = [
+        "| Case | Bug | Versions | Discovery | Fail on old | Pass on fixed |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for c in manifest["cases"]:
+        exp = c.get("expected", {})
+        discovery = "selected" if exp.get("selected_in_budget", True) else "missed"
+        if c.get("verification", {}).get("engine") is None:
+            fail_old = pass_fixed = "uncovered"
+        else:
+            fail_old = "flagged" if exp.get("fail_on_old", True) else "clean"
+            pass_fixed = "clean" if exp.get("pass_on_fixed", True) else "flagged"
+        pre = c.get("pre", {}).get("ref", "?")
+        fixed = c.get("fixed", {}).get("ref", "?")
+        lines.append(
+            f"| [{c['id']}]({c['fix_pr']}) | {c['title']} | {pre} → {fixed} "
+            f"| {discovery} | {fail_old} | {pass_fixed} |"
+        )
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover
     import argparse
 
     p = argparse.ArgumentParser(description="upstream regression benchmark")
     p.add_argument("--require-network", action="store_true", help="fail when a case is skipped")
+    p.add_argument(
+        "--readme-table",
+        action="store_true",
+        help="print the README markdown table from the manifest and exit (network-free)",
+    )
     args = p.parse_args(argv)
+    if args.readme_table:
+        manifest = json.loads((ROOT / "manifest.json").read_text())
+        print(format_readme_table(manifest))
+        return 0
     results = run_all()
     print(format_table(results))
     changed = [r.id for r in results if not r.skipped and not r.as_expected]

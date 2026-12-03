@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/sudo-py-dev/invariex/actions/workflows/ci.yml"><img src="https://github.com/sudo-py-dev/invariex/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/sudo-py-dev/invariex/actions/workflows/bench.yml"><img src="https://github.com/sudo-py-dev/invariex/actions/workflows/bench.yml/badge.svg" alt="Upstream regression benchmark"></a>
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+">
   <a href="https://github.com/astral-sh/uv"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json" alt="uv"></a>
@@ -77,6 +78,19 @@ uv run invariex check toctou  # bounded-check a built-in example (no API key)
 
 You'll see a concrete counterexample schedule, the exact interleaving that
 breaks the invariant.
+
+<details>
+<summary>Real output, unedited</summary>
+
+```text
+$ invariex check toctou
+COUNTEREXAMPLE (TOCTOU: resource created more than once) within N<=2 threads, K<=2 ops/thread
+  schedule: T0:check_absent -> T1:check_absent -> T0:create -> T1:create
+```
+
+The checker exits non-zero when it finds a counterexample, so this slots into CI.
+
+</details>
 
 ## Optional dependencies
 
@@ -189,6 +203,29 @@ Job state lives in libSQL. Three modes, chosen by environment, no code change:
 | Local file *(default)* | nothing to set |
 | Remote Turso | `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` |
 | Embedded replica | the above **+** `INVARIEX_DB_SYNC=1` |
+
+## 📏 Proof on real bugs
+
+The upstream regression benchmark pins real concurrency bugs from real projects
+at the revision before the fix and at the fixed revision, and scores three legs
+separately per case: discovery (does the risk ranker select the bug file with no
+hints), fail on old (does a verification engine flag the buggy revision), and
+pass on fixed (is it clean once fixed). The suite asserts today's measured
+behavior, so CI fails when capability moves in *either* direction, and legs no
+engine covers yet report *uncovered*: an honest zero, not a skipped row. It runs
+on every push to main and weekly
+([workflow](.github/workflows/bench.yml)); the cases and their measured
+provenance live in
+[`benchmarks/regressions/`](benchmarks/regressions/README.md).
+
+<!-- regressbench:table:start -->
+| Case | Bug | Versions | Discovery | Fail on old | Pass on fixed |
+| --- | --- | --- | --- | --- | --- |
+| [urllib3_pool_eviction](https://github.com/urllib3/urllib3/pull/2954) | Pool eviction closed connections while requests were in progress | 1.26.15 → 1.26.16 | selected | flagged | clean |
+| [aiohttp_fileresponse_toctou](https://github.com/aio-libs/aiohttp/pull/10113) | FileResponse raced a replaced file: stat and send spanned an executor boundary | v3.11.9 → v3.11.10 | missed | uncovered | uncovered |
+| [aiohttp_keepalive_race](https://github.com/aio-libs/aiohttp/pull/9140) | Keepalive timeout closed a connection while the next request was arriving | v3.10.5 → v3.10.6 | missed | uncovered | uncovered |
+| [redis_token_manager_startup](https://github.com/redis/redis-py/pull/3897) | Credential token renewal raced the event loop starting in its thread | v7.1.1 → v7.2.0 | missed | uncovered | uncovered |
+<!-- regressbench:table:end -->
 
 ## 🛠 For developers
 
