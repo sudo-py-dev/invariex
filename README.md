@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/invariex/"><img src="https://img.shields.io/pypi/v/invariex.svg" alt="PyPI"></a>
   <a href="https://github.com/sudo-py-dev/invariex/actions/workflows/ci.yml"><img src="https://github.com/sudo-py-dev/invariex/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/sudo-py-dev/invariex/actions/workflows/bench.yml"><img src="https://github.com/sudo-py-dev/invariex/actions/workflows/bench.yml/badge.svg" alt="Upstream regression benchmark"></a>
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0">
@@ -68,14 +69,13 @@ intent  →  check  →  triage  →  prove  →  fix
 
 ## 🚀 Quick start
 
-[`uv`](https://docs.astral.sh/uv/) is the project manager.
-
 ```bash
-git clone https://github.com/sudo-py-dev/invariex
-cd invariex
-uv sync                       # create the env + install dependencies
-uv run invariex check toctou  # bounded-check a built-in example (no API key)
+pip install invariex        # or: uv tool install invariex, pipx install invariex
+invariex check toctou       # bounded-check a built-in example (no API key)
 ```
+
+To hack on the source instead, clone the repo and use [`uv`](https://docs.astral.sh/uv/):
+`uv sync`, then `uv run invariex check toctou`.
 
 You'll see a concrete counterexample schedule, the exact interleaving that
 breaks the invariant.
@@ -101,6 +101,37 @@ it changed.
 The checker exits non-zero when it finds a counterexample, so this slots into CI.
 
 </details>
+
+## Updating and versions
+
+Check which version you are on:
+
+```bash
+invariex --version
+```
+
+Update the way you installed it:
+
+| How you installed | How to update |
+| --- | --- |
+| `pip install invariex` | `pip install -U invariex` |
+| `uv tool install invariex` | `uv tool upgrade invariex` |
+| `pipx install invariex` | `pipx upgrade invariex` |
+| source checkout | `git pull && uv sync` |
+
+**The MCP server updates with the package.** Your AI client launches whatever
+`invariex-mcp` resolves to, so after upgrading, the client picks up the new version
+the next time it starts the server. Nothing to re-register. Two notes for `uvx`
+setups: `uvx` caches, so refresh with `uvx --refresh --from invariex invariex-mcp`
+or pin an exact version (`uvx --from invariex==0.1.0 invariex-mcp`) when you want
+the update to be a deliberate step.
+
+**Predictable releases.** Every release is a git tag, a PyPI version and an entry
+in [CHANGELOG.md](https://github.com/sudo-py-dev/invariex/blob/main/CHANGELOG.md).
+Versions follow semver: patch for fixes, minor for features, major for breaking
+changes. The version lives in exactly one place (`invariex/__init__.py`) and the
+release workflow refuses a tag that does not match it, so the version you install
+always matches the tag it was built from.
 
 ## Optional dependencies
 
@@ -157,7 +188,7 @@ through invariex's tools, and invariex still re-runs every reproduction itself
 before anything counts as a finding.
 
 ```bash
-claude mcp add invariex -- uvx --from git+https://github.com/sudo-py-dev/invariex invariex-mcp
+claude mcp add invariex -- uvx --from invariex invariex-mcp
 ```
 
 Then ask *"hunt for races in this repo with invariex"*, or run `/mcp__invariex__hunt`.
