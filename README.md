@@ -162,6 +162,16 @@ claude mcp add invariex -- uvx --from git+https://github.com/sudo-py-dev/invarie
 
 Then ask *"hunt for races in this repo with invariex"*, or run `/mcp__invariex__hunt`.
 
+By default the server lists the 16 tools of the core prove-it loop (about 12 KB of
+schema instead of 33 KB, which the client pays for on every turn). Set
+`INVARIEX_MCP_TOOLS=all` to list every engine (TLA+/Z3/Lean, fault injection, crash
+points, HTTP races, isolation anomalies, simulation, invariant mining), or a comma list
+of tool names. Unlisted tools stay callable by name.
+
+A reproduction you write counts even without a model: if you find the bug by reading
+code and write a failing test, `invariex_session_finish` re-runs it like any other and
+reports it as proven, with "no model" stated next to it.
+
 Full setup for **Claude Code, Claude Desktop, Cursor, VS Code, Gemini CLI, Codex,
 Windsurf, Cline, and Zed** is in [`docs/INTEGRATIONS.md`](https://github.com/sudo-py-dev/invariex/blob/main/docs/INTEGRATIONS.md).
 
@@ -228,13 +238,21 @@ on every push to main and weekly
 provenance live in
 [`benchmarks/regressions/`](https://github.com/sudo-py-dev/invariex/blob/main/benchmarks/regressions/README.md).
 
+Read the columns as two kinds of evidence. *Fail on old* / *Pass on fixed* are static
+engines: a flag is a lead, and three of those engines were written after studying
+these exact bugs, so they say little about unseen code. *Repro test* is proof: a
+committed test, accepted by the session prove-it gate, that fails on the buggy release
+and passes on the fixed one, re-run by the benchmark. Those tests were written by an
+agent that knew the upstream fix; they show the prove-it loop works on real code, not
+that invariex discovers these bugs blind. Discovery still misses both aiohttp cases.
+
 <!-- regressbench:table:start -->
-| Case | Bug | Versions | Discovery | Fail on old | Pass on fixed |
-| --- | --- | --- | --- | --- | --- |
-| [urllib3_pool_eviction](https://github.com/urllib3/urllib3/pull/2954) | Pool eviction closed connections while requests were in progress | 1.26.15 → 1.26.16 | selected | flagged | clean |
-| [aiohttp_fileresponse_toctou](https://github.com/aio-libs/aiohttp/pull/10113) | FileResponse raced a replaced file: stat and send spanned an executor boundary | v3.11.9 → v3.11.10 | missed | flagged | clean |
-| [aiohttp_keepalive_race](https://github.com/aio-libs/aiohttp/pull/9140) | Keepalive timeout closed a connection while the next request was arriving | v3.10.5 → v3.10.6 | missed | flagged | clean |
-| [redis_token_manager_startup](https://github.com/redis/redis-py/pull/3897) | Credential token renewal raced the event loop starting in its thread | v7.1.1 → v7.2.0 | selected | uncovered | uncovered |
+| Case | Bug | Versions | Discovery | Fail on old | Pass on fixed | Repro test |
+| --- | --- | --- | --- | --- | --- | --- |
+| [urllib3_pool_eviction](https://github.com/urllib3/urllib3/pull/2954) | Pool eviction closed connections while requests were in progress | 1.26.15 → 1.26.16 | selected | flagged | clean | [fails old, passes fixed](https://github.com/sudo-py-dev/invariex/blob/main/benchmarks/regressions/repros/test_urllib3_pool_eviction.py) |
+| [aiohttp_fileresponse_toctou](https://github.com/aio-libs/aiohttp/pull/10113) | FileResponse raced a replaced file: stat and send spanned an executor boundary | v3.11.9 → v3.11.10 | missed | flagged | clean | [fails old, passes fixed](https://github.com/sudo-py-dev/invariex/blob/main/benchmarks/regressions/repros/test_aiohttp_fileresponse_toctou.py) |
+| [aiohttp_keepalive_race](https://github.com/aio-libs/aiohttp/pull/9140) | Keepalive timeout closed a connection while the next request was arriving | v3.10.5 → v3.10.6 | missed | flagged | clean | [fails old, passes fixed](https://github.com/sudo-py-dev/invariex/blob/main/benchmarks/regressions/repros/test_aiohttp_keepalive_race.py) |
+| [redis_token_manager_startup](https://github.com/redis/redis-py/pull/3897) | Credential token renewal raced the event loop starting in its thread | v7.1.1 → v7.2.0 | selected | uncovered | uncovered | [fails old, passes fixed](https://github.com/sudo-py-dev/invariex/blob/main/benchmarks/regressions/repros/test_redis_token_manager_startup.py) |
 <!-- regressbench:table:end -->
 
 ## 🛠 For developers

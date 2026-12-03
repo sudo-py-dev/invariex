@@ -19,7 +19,8 @@ def test_initialized_notification_gets_no_response():
     assert handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
 
 
-def test_tools_list_matches_handlers():
+def test_tools_list_matches_handlers(monkeypatch):
+    monkeypatch.setenv("INVARIEX_MCP_TOOLS", "all")
     resp = handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = {t["name"] for t in resp["result"]["tools"]}
     assert names == {t["name"] for t in TOOLS}
@@ -36,6 +37,25 @@ def test_tools_list_matches_handlers():
         "invariex_run_test",
         "invariex_log_revision",
     } <= names
+
+
+def test_default_profile_lists_the_core_loop_and_hidden_tools_stay_callable(monkeypatch):
+    from invariex.mcp.handlers import CORE_TOOLS
+
+    monkeypatch.delenv("INVARIEX_MCP_TOOLS", raising=False)
+    tools = handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
+    names = {t["name"] for t in tools}
+    assert names == set(CORE_TOOLS)
+    assert len(json.dumps(tools)) < len(json.dumps(TOOLS)) / 2
+    # Not listed, still callable.
+    assert dispatch("invariex_languages", {})["isError"] is False
+    monkeypatch.setenv("INVARIEX_MCP_TOOLS", "run_tlc")
+    tools = handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})["result"]["tools"]
+    assert {t["name"] for t in tools} == {
+        "invariex_run_tlc",
+        "invariex_session_start",
+        "invariex_session_finish",
+    }
 
 
 def test_unknown_method_is_jsonrpc_error():
@@ -300,6 +320,36 @@ def test_session_repro_is_rerun_by_server(tmp_path, monkeypatch):
     text = fin["content"][0]["text"]
     assert "proven findings: 1" in text, text
     assert "reports:" in text
+
+
+def test_session_repro_without_a_model_is_still_proven(tmp_path, monkeypatch):
+    # The host found the bug by reading code and wrote a failing test directly. Before,
+    # with no model counterexample, the failing run was dropped and finish said 0.
+    repo = _session_env(tmp_path, monkeypatch)
+    sid = _sid(dispatch("invariex_session_start", {"repo": str(repo)}))
+    src = '"""Reproduction: a pool is closed while a request still holds it."""\n'
+    src += "def test_race():\n    assert False, 'closed pool'\n"
+    dispatch("invariex_write_test", {"session": sid, "path": "test_race.py", "content": src})
+    cmd = f"{sys.executable} -m pytest -q test_race.py"
+    dispatch("invariex_run_test", {"session": sid, "command": cmd})
+    text = dispatch("invariex_session_finish", {"session": sid})["content"][0]["text"]
+    assert "proven findings: 1" in text, text
+    assert "a pool is closed while a request still holds it" in text
+
+
+def test_session_repro_that_passes_on_rerun_is_rejected(tmp_path, monkeypatch):
+    repo = _session_env(tmp_path, monkeypatch)
+    sid = _sid(dispatch("invariex_session_start", {"repo": str(repo)}))
+    # Fails only while a marker file exists; the server's re-runs happen after it is gone.
+    marker = repo / "flaky.marker"
+    marker.write_text("x")
+    src = "import os\ndef test_flaky():\n    assert not os.path.exists('flaky.marker')\n"
+    dispatch("invariex_write_test", {"session": sid, "path": "test_flaky.py", "content": src})
+    cmd = f"{sys.executable} -m pytest -q test_flaky.py"
+    dispatch("invariex_run_test", {"session": sid, "command": cmd})
+    marker.unlink()
+    text = dispatch("invariex_session_finish", {"session": sid})["content"][0]["text"]
+    assert "proven findings: 0" in text, text
 
 
 def test_log_revision_budget(tmp_path, monkeypatch):

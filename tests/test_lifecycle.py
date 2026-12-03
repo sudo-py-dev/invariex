@@ -130,3 +130,48 @@ def test_link_hints_filter_unrelated_imports():
     a_path, _, names = linked["pkg/pool.py"][0]
     assert a_path == "pkg/manager.py"
     assert names == ["WidgetPool"]
+
+
+def test_capacity_eviction_counts_but_teardown_and_handout_do_not():
+    from invariex.lifecycle import extract
+
+    lru = """
+class Cache:
+    def put(self, k, v):
+        self._items[k] = v
+        if len(self._items) > self.max:
+            old = self._items.popitem(last=False)[1]
+            old.close()
+"""
+    sized = """
+class Cache:
+    def put(self, k, v):
+        while len(self._conns) >= self.limit:
+            self._conns.pop(next(iter(self._conns))).close()
+        self._conns[k] = v
+"""
+    delete = """
+class Transport:
+    def delete_queue(self, name):
+        obj = self._queue_cache.pop(name, None)
+        if obj is not None:
+            obj.close()
+"""
+    handout = """
+class Pool:
+    def get_connection(self):
+        conn = self._available.pop()
+        if not conn.ok:
+            self.other.close()
+        return conn
+"""
+    drain = """
+class Pool:
+    def close_all(self):
+        while self._idle:
+            self._idle.popitem()[1].close()
+"""
+    assert [d.kind for d in extract(lru).disposals] == ["evict-loop"]
+    assert [d.kind for d in extract(sized).disposals] == ["evict-loop"]
+    for src in (delete, handout, drain):
+        assert extract(src).disposals == []

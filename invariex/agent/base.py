@@ -76,6 +76,22 @@ def _signature(ce: dict[str, Any]) -> tuple:
     return tuple((s.get("thread"), s.get("op"), s.get("kind", "op")) for s in ce.get("trace", []))
 
 
+# Bound recorded for a lead that is only an agent-written reproduction (no model).
+REPRO_ONLY_BOUND = "the single schedule the reproduction test forces"
+
+
+def _first_doc_line(source: str) -> str:
+    """First line of a test file's module docstring (agent-written text, kept short)."""
+    import ast
+
+    try:
+        doc = ast.get_docstring(ast.parse(source)) or ""
+    except (SyntaxError, ValueError):
+        return ""
+    line = doc.strip().splitlines()[0].strip() if doc.strip() else ""
+    return line.removeprefix("Reproduction:").strip()[:200]
+
+
 class Collector:
     """Turns an agent's tool calls into leads, a revision log and a budget check.
 
@@ -90,6 +106,7 @@ class Collector:
         self.transcript: list[dict[str, Any]] = []
         self._validation: dict[str, Any] | None = None
         self._last_test_path = ""
+        self._last_test_doc = ""
         self._by_signature: dict[tuple, Lead] = {}
         self._current: Lead | None = None
         self.warnings: list[dict[str, Any]] = []
@@ -97,6 +114,12 @@ class Collector:
     @property
     def current(self) -> Lead | None:
         return self._current
+
+    def _repro_summary(self) -> str:
+        what = (
+            self._last_test_doc or f"reproduction test {self._last_test_path or '(command)'} fails"
+        )
+        return f"{what} (agent-written reproduction, no model counterexample)"
 
     def revision_budget_left(self) -> int:
         return max(0, self.max_revisions - len(self.revisions))
@@ -141,9 +164,33 @@ class Collector:
                 self.current.validation = data
         elif tool == "write_test" and ok:
             self._last_test_path = str(tool_input.get("path", ""))
-        elif tool == "run_test" and data.get("passed") is False and self.current is not None:
-            # A claim only: the orchestrator re-runs it before believing it.
-            self.current.repro = ReproSpec(str(tool_input.get("command", "")), self._last_test_path)
+            self._last_test_doc = _first_doc_line(str(tool_input.get("content", "")))
+        elif tool == "run_test" and data.get("passed") is False:
+            command = str(tool_input.get("command", ""))
+            if self.current is None or self.current.counterexample.get("source") == "agent_repro":
+                # A failing test with no model counterexample behind it: the host found the
+                # bug by reading code. Keep it as a lead (one per test) so the prove-it gate
+                # re-runs it, instead of silently dropping a reproduction that may be real.
+                key = ("run_test", self._last_test_path or command)
+                lead = self._by_signature.get(key)
+                if lead is None and len(self.leads) < self.max_leads:
+                    lead = Lead(
+                        {
+                            "ok": False,
+                            "source": "agent_repro",
+                            "violated": self._repro_summary(),
+                            "trace": [],
+                            "bound": REPRO_ONLY_BOUND,
+                        },
+                        validation=self._validation,
+                    )
+                    self.leads.append(lead)
+                    self._by_signature[key] = lead
+                if lead is not None:
+                    self._current = lead
+            if self.current is not None:
+                # A claim only: the orchestrator re-runs it before believing it.
+                self.current.repro = ReproSpec(command, self._last_test_path)
         elif tool == "find_variants" and self.current is not None:
             self.current.variant = {
                 "snippet": str(tool_input.get("snippet", "")),

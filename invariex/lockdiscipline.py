@@ -32,7 +32,10 @@ _INIT = {"__init__", "__new__", "__del__", "__post_init__"}
 # like a lock: assigned from a lock factory, passed in under a lock-like name, or
 # used with acquire()/release(). Other context managers (a time freezer, a transaction)
 # must not mark accesses as guarded.
-_LOCK_NAME = re.compile(r"lock|mutex|sema|monitor", re.IGNORECASE)
+_LOCK_NAME = re.compile(r"lock|mutex|monitor", re.IGNORECASE)
+# A counting semaphore admits several holders at once, so it excludes nothing; only a
+# binary one (Semaphore(1), or no argument) acts as a lock.
+_SEMAPHORES = {"Semaphore", "BoundedSemaphore"}
 
 
 @dataclass
@@ -45,6 +48,9 @@ class Access:
     # False for in-place mutation (self.x[k] = v, self.x.append(v)). A bare READ of a
     # field that is never re-bound races on nothing: the reference never changes.
     rebind: bool = False
+    # True for a read inside a branch condition (if/while/ternary test): the check of a
+    # check-then-act. A bare read anywhere else is one atomic attribute load in Python.
+    in_test: bool = False
 
 
 @dataclass
@@ -88,8 +94,34 @@ def _is_lock_factory(value: ast.AST) -> bool:
     if isinstance(value, ast.Call):
         f = value.func
         name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+        if name in _SEMAPHORES:
+            arg = value.args[0] if value.args else None
+            if arg is None:
+                arg = next((k.value for k in value.keywords if k.arg == "value"), None)
+            return arg is None or (isinstance(arg, ast.Constant) and arg.value == 1)
         return name in LOCK_FACTORIES - {"Event"}
     return False
+
+
+def _body_awaits(body: list[ast.stmt]) -> bool:
+    """Whether a block suspends (await / async for / async with), nested defs excluded."""
+    stack: list[ast.AST] = list(body)
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (ast.Await, ast.AsyncFor, ast.AsyncWith)):
+            return True
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        stack.extend(ast.iter_child_nodes(n))
+    return False
+
+
+def _is_counting_semaphore(value: ast.AST) -> bool:
+    if not isinstance(value, ast.Call):
+        return False
+    f = value.func
+    name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+    return name in _SEMAPHORES and not _is_lock_factory(value)
 
 
 # Method names that mutate the collection they are called on. `self._items.pop(0)`
@@ -112,17 +144,39 @@ _MUTATING = {
 
 
 class _Walker(ast.NodeVisitor):
-    def __init__(self, locks: set[str], aliases: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        locks: set[str],
+        aliases: dict[str, str] | None = None,
+        not_locks: set[str] | None = None,
+        methods: set[str] | None = None,
+    ) -> None:
         self.locks = locks
+        self.not_locks = not_locks or set()
         self.aliases = aliases or {}
+        self.methods = methods or set()
         self.held: list[str] = []
         self.accesses: list[Access] = []
+        self.test_depth = 0  # >0 while inside an if/while/ternary condition
+        # self.<method>(...) call sites: (method, locks held there)
+        self.calls: list[tuple[str, frozenset[str]]] = []
+        # Locks taken with `async with` -> whether any such region awaits inside, and
+        # locks taken with a plain `with` (thread locks).
+        self.async_locks: dict[str, bool] = {}
+        self.sync_locks: set[str] = set()
 
     def _record(self, node: ast.Attribute, write: bool, rebind: bool = False) -> None:
         name = node.attr
         if name not in self.locks:
             self.accesses.append(
-                Access(name, node.lineno, write, frozenset(self.held), rebind and write)
+                Access(
+                    name,
+                    node.lineno,
+                    write,
+                    frozenset(self.held),
+                    rebind and write,
+                    in_test=self.test_depth > 0,
+                )
             )
 
     def _resolve_lock(self, node: ast.AST) -> str | None:
@@ -137,12 +191,26 @@ class _Walker(ast.NodeVisitor):
             lk = self._resolve_lock(item.context_expr)
             from_call = False
             if lk is None and isinstance(item.context_expr, ast.Call):
-                lk = _self_attr(item.context_expr.func)  # with self._lock():  (rare)
-                from_call = lk is not None
-            if lk and (from_call or lk in self.locks or _LOCK_NAME.search(lk)):
+                # with self._locked():  a lock-returning helper. Any other called context
+                # manager (an error catcher, a reconnect guard, a transaction) is not a lock.
+                lk = _self_attr(item.context_expr.func)
+                from_call = lk is not None and bool(_LOCK_NAME.search(lk))
+                if not from_call:
+                    lk = None
+            if (
+                lk
+                and lk not in self.not_locks
+                and (from_call or lk in self.locks or _LOCK_NAME.search(lk))
+            ):
                 self.locks.add(lk)
                 taken.append(lk)
             self.visit(item.context_expr)
+        if isinstance(node, ast.AsyncWith):
+            yields = _body_awaits(node.body)
+            for lk in taken:
+                self.async_locks[lk] = self.async_locks.get(lk, False) or yields
+        else:
+            self.sync_locks.update(taken)
         self.held.extend(taken)
         for stmt in node.body:
             self.visit(stmt)
@@ -150,6 +218,28 @@ class _Walker(ast.NodeVisitor):
             self.held.pop()
 
     visit_AsyncWith = visit_With  # type: ignore[assignment]
+
+    def _visit_test(self, test: ast.AST) -> None:
+        self.test_depth += 1
+        try:
+            self.visit(test)
+        finally:
+            self.test_depth -= 1
+
+    def visit_If(self, node: ast.If) -> None:
+        self._visit_test(node.test)
+        self._block(node.body)
+        self._block(node.orelse)
+
+    def visit_While(self, node: ast.While) -> None:
+        self._visit_test(node.test)
+        self._block(node.body)
+        self._block(node.orelse)
+
+    def visit_IfExp(self, node: ast.IfExp) -> None:
+        self._visit_test(node.test)
+        self.visit(node.body)
+        self.visit(node.orelse)
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
         # self._sessions[sid] = s and del self._sessions[sid] are in-place writes
@@ -159,6 +249,9 @@ class _Walker(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
+        m = _self_attr(node.func)
+        if m is not None and m in self.methods:
+            self.calls.append((m, frozenset(self.held)))
         # self._items.append(x) and friends are writes to _items.
         if isinstance(node.func, ast.Attribute):
             base = _self_attr(node.func.value)
@@ -172,6 +265,8 @@ class _Walker(ast.NodeVisitor):
             call = s.value if isinstance(s, ast.Expr) else None
             if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute):
                 lk = self._resolve_lock(call.func.value)
+                if lk in self.not_locks:
+                    lk = None
                 if lk and call.func.attr == "acquire":
                     self.locks.add(lk)
                     self.held.append(lk)
@@ -236,14 +331,20 @@ def _analyze_class(cls: ast.ClassDef) -> list[FieldReport]:
     methods = [n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
     method_names = {m.name for m in methods}
     locks: set[str] = set()
+    not_locks: set[str] = set()
     for node in ast.walk(cls):
-        if isinstance(node, ast.Assign) and _is_lock_factory(node.value):
+        if isinstance(node, ast.Assign):
             for t in node.targets:
-                if (a := _self_attr(t)) or isinstance(t, ast.Name):
-                    locks.add(a or t.id)  # type: ignore[union-attr]
-    accesses: list[Access] = []
-    written_outside_init: set[str] = set()
-    for m in methods:
+                name = _self_attr(t) or (t.id if isinstance(t, ast.Name) else None)
+                if name is None:
+                    continue
+                if _is_lock_factory(node.value):
+                    locks.add(name)
+                elif _is_counting_semaphore(node.value):
+                    not_locks.add(name)
+    locks -= not_locks
+
+    def walk(m: ast.FunctionDef | ast.AsyncFunctionDef) -> _Walker:
         # Simple same-method aliases: lk = self._lock, then `with lk:` or lk.acquire().
         # The aliased attribute need not be a known lock: locks assigned through
         # properties or __init__ of another class are invisible to the factory scan,
@@ -258,14 +359,58 @@ def _analyze_class(cls: ast.ClassDef) -> list[FieldReport]:
                 attr = _self_attr(node.value)
                 if attr is not None and attr not in method_names:
                     aliases[node.targets[0].id] = attr
-        walker = _Walker(locks, aliases)
-        walker._block(m.body)
-        accs = [a for a in walker.accesses if a.field not in method_names]
+        w = _Walker(locks, aliases, not_locks, method_names)
+        w._block(m.body)
+        return w
+
+    walkers = {m.name: walk(m) for m in methods}
+    # Locks a private helper inherits from its callers: held at EVERY call site in the
+    # class (RacerD-style, one class deep). A helper with no in-class caller, or a public
+    # one (callable from outside without the lock), inherits nothing.
+    inherited: dict[str, frozenset[str]] = {}
+    for _ in range(3):  # helpers calling helpers: a short fixpoint
+        sites: dict[str, list[frozenset[str]]] = {}
+        for caller, w in walkers.items():
+            extra = inherited.get(caller, frozenset())
+            for callee, held in w.calls:
+                if callee != caller:
+                    sites.setdefault(callee, []).append(held | extra)
+        new: dict[str, frozenset[str]] = {}
+        for callee, helds in sites.items():
+            if callee.startswith("_") and not callee.startswith("__") and helds:
+                common = frozenset.intersection(*helds)
+                if common:
+                    new[callee] = common
+        if new == inherited:
+            break
+        inherited = new
+
+    async_yield: dict[str, bool] = {}
+    thread_locks: set[str] = set()
+    for w in walkers.values():
+        thread_locks |= w.sync_locks
+        for lk, y in w.async_locks.items():
+            async_yield[lk] = async_yield.get(lk, False) or y
+    # An asyncio lock whose regions never await excludes nothing that the event loop does
+    # not already exclude: code between two awaits runs atomically. Accesses under it are
+    # no safer than bare ones, and bare ones race only across an await (asynccheck's job).
+    inert = {lk for lk, y in async_yield.items() if not y and lk not in thread_locks}
+
+    accesses: list[Access] = []
+    written_outside_init: set[str] = set()
+    for m in methods:
+        accs = [a for a in walkers[m.name].accesses if a.field not in method_names]
         if m.name in _INIT:
             continue
         if m.name.endswith("_locked"):
             accs = [
-                Access(a.field, a.line, a.write, frozenset({"<caller>"}), a.rebind) for a in accs
+                Access(a.field, a.line, a.write, frozenset({"<caller>"}), a.rebind, a.in_test)
+                for a in accs
+            ]
+        elif m.name in inherited:
+            extra = inherited[m.name]
+            accs = [
+                Access(a.field, a.line, a.write, a.locks | extra, a.rebind, a.in_test) for a in accs
             ]
         accesses.extend(accs)
         written_outside_init |= {a.field for a in accs if a.write}
@@ -278,11 +423,17 @@ def _analyze_class(cls: ast.ClassDef) -> list[FieldReport]:
         if name in locks or name not in written_outside_init:
             continue
         guarded = [a for a in accs if a.locks and a.locks != {"<caller>"}]
+        if guarded and all(a.locks <= inert for a in guarded):
+            continue
         bare = [a for a in accs if not a.locks]
         if name not in rebound_outside_init:
             # The reference never changes, so a bare read races on nothing. Only a
             # bare in-place write (self.x[k] = v, self.x.pop()) is worth reporting.
             bare = [a for a in bare if a.write]
+        else:
+            # A bare read is one atomic load; it matters when it decides a branch (the
+            # check of a check-then-act). Other bare reads are dropped as noise.
+            bare = [a for a in bare if a.write or a.in_test]
         if guarded and bare:
             lock = sorted(next(iter(guarded)).locks)[0]
             reports.append(FieldReport(cls.name, name, lock, guarded[0].line, bare))

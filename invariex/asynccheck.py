@@ -86,7 +86,9 @@ class _Events(ast.NodeVisitor):
     visit_While = visit_If  # type: ignore[assignment]
 
     def visit_Assert(self, node: ast.Assert) -> None:
-        self._check(node.test)
+        # An assert states a precondition and fails loudly when another task broke it;
+        # it is not the silent check of a check-then-act.
+        self.visit(node.test)
 
     def visit_Await(self, node: ast.Await) -> None:
         self.generic_visit(node)
@@ -157,6 +159,8 @@ def analyze_python(text: str) -> list[AsyncRace]:
             for k2, s2, l2, locks2 in ev.events[i + 1 :]:
                 if k2 == "await" and await_line is None and l2 >= line:
                     await_line = l2
+                elif k2 == "check" and s2 == state and await_line is not None and l2 > await_line:
+                    break  # re-checked after the await (double-checked): the act is fresh
                 elif k2 == "write" and s2 == state and await_line is not None:
                     if set(locks) & set(locks2):
                         break  # one async lock spans the check, the await and the write

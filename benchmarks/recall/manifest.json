@@ -25,14 +25,6 @@
       "provenance": "written from the description of the bug class; not code from the benchmark"
     },
     {
-      "id": "drb_unguarded_flag",
-      "benchmark": "DataRaceBench",
-      "source_ref": "pattern: flag written under a lock but polled without it",
-      "engine": "lockdiscipline",
-      "description": "Field written under the lock, read bare.",
-      "provenance": "written from the description of the bug class; not code from the benchmark"
-    },
-    {
       "id": "gobench_unguarded_reset",
       "benchmark": "GoBench",
       "source_ref": "pattern: counter guarded by a mutex in one method, reset without it in another",
@@ -105,6 +97,16 @@
       "description": "Check-then-act over an await, split across a helper: the check is in one method, the write in another.",
       "provenance": "written from an independent audit case (Dec 2026), not from a benchmark corpus",
       "gap": "analyze_python reads one function at a time, so the check in get() and the write in _render() are never connected"
+    },
+    {
+      "id": "drb_unguarded_flag",
+      "benchmark": "DataRaceBench",
+      "source_ref": "pattern: flag written under a lock but polled without it",
+      "engine": "lockdiscipline",
+      "description": "Field written under the lock, read bare.",
+      "provenance": "written from the description of the bug class; not code from the benchmark",
+      "expected": "missed",
+      "gap": "deliberate since Dec 2026: in Python a bare attribute read is one atomic load of the current value, so polling a flag without the lock is not a data race (it is in the C/OpenMP original). Locking is_open() would change nothing for its caller, whose act happens after the lock is released anyway, so the report gave wrong advice. Bare reads are still reported when they decide a branch in the same method (check-then-act)."
     }
   ]
 }

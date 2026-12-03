@@ -77,3 +77,31 @@ def test_spec_counterexample_and_fix():
     assert ops.count("check_balance") == 2 and "debit" in ops
     fixed = check(FIXED)
     assert fixed.ok is True and fixed.exhausted
+
+
+def test_assert_is_not_a_check_and_a_recheck_after_await_is_safe():
+    asserted = """
+class S:
+    async def wait_eof(self):
+        assert self._eof_waiter is None
+        await self.flush()
+        self._eof_waiter = object()
+"""
+    rechecked = """
+class S:
+    async def connect(self):
+        if self._conn is None:
+            conn = await self._open()
+            if self._conn is None:
+                self._conn = conn
+"""
+    racy = """
+class S:
+    async def connect(self):
+        if self._conn is None:
+            conn = await self._open()
+            self._conn = conn
+"""
+    assert analyze_python(asserted) == []
+    assert analyze_python(rechecked) == []
+    assert [r.state for r in analyze_python(racy)] == ["self._conn"]

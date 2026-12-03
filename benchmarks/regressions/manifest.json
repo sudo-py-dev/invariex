@@ -24,7 +24,16 @@
         "fail_on_old": true,
         "pass_on_fixed": true
       },
-      "provenance": "pinned upstream tags 1.26.15 and 1.26.16; fix diff reviewed; discovery first measured independently (Codex run, Dec 2026: ranks 6 and 8, identical scores across the fix), closed by cross-file lifecycle tracking: poolmanager.py rank 4 (pre) / 8 (fixed), connectionpool.py rank 5 (pre) / 6 (fixed); verification closed by the eviction engine: self.pools disposes entries on eviction (line 174) while connection_from_pool_key hands them to callers (line 285) on 1.26.15, and 1.26.16 is clean because the disposal callback is gone"
+      "provenance": "pinned upstream tags 1.26.15 and 1.26.16; fix diff reviewed; discovery first measured independently (Codex run, Dec 2026: ranks 6 and 8, identical scores across the fix), closed by cross-file lifecycle tracking: poolmanager.py rank 4 (pre) / 8 (fixed), connectionpool.py rank 5 (pre) / 6 (fixed); verification closed by the eviction engine: self.pools disposes entries on eviction (line 174) while connection_from_pool_key hands them to callers (line 285) on 1.26.15, and 1.26.16 is clean because the disposal callback is gone",
+      "repro": {
+        "test": "repros/test_urllib3_pool_eviction.py",
+        "pythonpath": "src",
+        "expected": {
+          "fail_on_old": true,
+          "pass_on_fixed": true
+        },
+        "provenance": "written Dec 2026 while driving invariex over MCP with knowledge of the upstream fix (not a blind discovery); accepted by the session prove-it gate (3 identical failing runs on the pre-fix tree) and passes on the fixed tree"
+      }
     },
     {
       "id": "aiohttp_fileresponse_toctou",
@@ -49,7 +58,19 @@
         "fail_on_old": true,
         "pass_on_fixed": true
       },
-      "provenance": "pinned upstream tags v3.11.9 and v3.11.10; fix merged 2024-12-05, released in 3.11.10 the same day (aiohttp changelog); discovery measured on the pinned trees with lifecycle-aware find_targets: web_fileresponse.py rank 24 on both revisions with identical scores (the fix restructures the file without adding concurrency signals, so the ranker cannot tell the trees apart); verification closed by the fstoctou engine: v3.11.9's prepare stats the path in one executor hop (line 195) and opens it in a later one (line 350), flagged; v3.11.10 stats and opens in one executor call and reads clean; a precision sweep over all four cached upstream trees flags only web_fileresponse.py in the pre-fix revisions, which genuinely carried the same pattern"
+      "provenance": "pinned upstream tags v3.11.9 and v3.11.10; fix merged 2024-12-05, released in 3.11.10 the same day (aiohttp changelog); discovery measured on the pinned trees with lifecycle-aware find_targets: web_fileresponse.py rank 24 on both revisions with identical scores (the fix restructures the file without adding concurrency signals, so the ranker cannot tell the trees apart); verification closed by the fstoctou engine: v3.11.9's prepare stats the path in one executor hop (line 195) and opens it in a later one (line 350), flagged; v3.11.10 stats and opens in one executor call and reads clean; a precision sweep over all four cached upstream trees flags only web_fileresponse.py in the pre-fix revisions, which genuinely carried the same pattern",
+      "repro": {
+        "test": "repros/test_aiohttp_fileresponse_toctou.py",
+        "pythonpath": ".",
+        "env": {
+          "AIOHTTP_NO_EXTENSIONS": "1"
+        },
+        "expected": {
+          "fail_on_old": true,
+          "pass_on_fixed": true
+        },
+        "provenance": "written Dec 2026 while driving invariex over MCP with knowledge of the upstream fix (not a blind discovery); accepted by the session prove-it gate (3 identical failing runs on the pre-fix tree) and passes on the fixed tree"
+      }
     },
     {
       "id": "aiohttp_keepalive_race",
@@ -74,7 +95,19 @@
         "fail_on_old": true,
         "pass_on_fixed": true
       },
-      "provenance": "pinned upstream tags v3.10.5 and v3.10.6; fix released in 3.10.6 (2024-09-24, aiohttp changelog), a one-line self._waiter.done() guard in web_protocol.py; discovery measured on the pinned trees with lifecycle-aware find_targets: web_protocol.py rank 12 on both revisions with identical scores (the fix adds one condition, no concurrency signal); verification closed by the stalefuture engine: v3.10.5's _process_keepalive acts on self._waiter guarded only by its presence (line 449, calls self.force_close()), flagged; v3.10.6 tracks request progress explicitly and reads clean; no other aiohttp file flags"
+      "provenance": "pinned upstream tags v3.10.5 and v3.10.6; fix released in 3.10.6 (2024-09-24, aiohttp changelog), a one-line self._waiter.done() guard in web_protocol.py; discovery measured on the pinned trees with lifecycle-aware find_targets: web_protocol.py rank 12 on both revisions with identical scores (the fix adds one condition, no concurrency signal); verification closed by the stalefuture engine: v3.10.5's _process_keepalive acts on self._waiter guarded only by its presence (line 449, calls self.force_close()), flagged; v3.10.6 tracks request progress explicitly and reads clean; no other aiohttp file flags",
+      "repro": {
+        "test": "repros/test_aiohttp_keepalive_race.py",
+        "pythonpath": ".",
+        "env": {
+          "AIOHTTP_NO_EXTENSIONS": "1"
+        },
+        "expected": {
+          "fail_on_old": true,
+          "pass_on_fixed": true
+        },
+        "provenance": "written Dec 2026 while driving invariex over MCP with knowledge of the upstream fix (not a blind discovery); accepted by the session prove-it gate (3 identical failing runs on the pre-fix tree) and passes on the fixed tree"
+      }
     },
     {
       "id": "redis_token_manager_startup",
@@ -100,7 +133,16 @@
         "selected_in_budget": true,
         "verification": "uncovered"
       },
-      "provenance": "pinned upstream tags v7.1.1 and v7.2.0; fix listed in the v7.2.0 release notes (#3897), single-file diff in redis/auth/token_manager.py; security-adjacent: the raced code renews auth tokens; discovery measured on the pinned trees with lifecycle-aware find_targets: token_manager.py rank 16 (pre) / 17 (fixed) with identical scores (the fix restructures thread startup, no concurrency signal); discovery initially missed (rank 16 pre / 17 fixed, identical scores), closed by the cross-thread-loop ranker signal: pre v7.1.1 ranks token_manager.py 4 (score 113) because it runs the loop in a threading.Thread and schedules with bare loop.call_later and never call_soon_threadsafe, while fixed v7.2.0 uses call_soon_threadsafe after a loop_ready handshake and drops back to rank 17 (score 41)"
+      "provenance": "pinned upstream tags v7.1.1 and v7.2.0; fix listed in the v7.2.0 release notes (#3897), single-file diff in redis/auth/token_manager.py; security-adjacent: the raced code renews auth tokens; discovery measured on the pinned trees with lifecycle-aware find_targets: token_manager.py rank 16 (pre) / 17 (fixed) with identical scores (the fix restructures thread startup, no concurrency signal); discovery initially missed (rank 16 pre / 17 fixed, identical scores), closed by the cross-thread-loop ranker signal: pre v7.1.1 ranks token_manager.py 4 (score 113) because it runs the loop in a threading.Thread and schedules with bare loop.call_later and never call_soon_threadsafe, while fixed v7.2.0 uses call_soon_threadsafe after a loop_ready handshake and drops back to rank 17 (score 41)",
+      "repro": {
+        "test": "repros/test_redis_token_manager_startup.py",
+        "pythonpath": ".",
+        "expected": {
+          "fail_on_old": true,
+          "pass_on_fixed": true
+        },
+        "provenance": "written Dec 2026 while driving invariex over MCP with knowledge of the upstream fix (not a blind discovery); accepted by the session prove-it gate (3 identical failing runs on the pre-fix tree) and passes on the fixed tree"
+      }
     }
   ]
 }

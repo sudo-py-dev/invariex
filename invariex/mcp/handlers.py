@@ -151,6 +151,48 @@ TOOLS: list[dict[str, Any]] = [
 
 TOOLS += SESSION_TOOLS
 
+# What tools/list advertises. Every tool stays callable by name; the profile only
+# decides what is put in front of the client model, where each schema costs context on
+# every turn (all 33 schemas are ~33 KB). `core` covers the full prove-it loop.
+CORE_TOOLS = (
+    "invariex_session_start",
+    "invariex_session_finish",
+    "invariex_report",
+    "invariex_list_specs",
+    "invariex_find_targets",
+    "invariex_write_file",
+    "invariex_run_check",
+    "invariex_check_model_sanity",
+    "invariex_run_linearizability",
+    "invariex_run_stress",
+    "invariex_scaffold_repro",
+    "invariex_write_test",
+    "invariex_run_test",
+    "invariex_write_patch",
+    "invariex_find_variants",
+    "invariex_log_revision",
+)
+
+
+def tool_profile() -> str:
+    import os
+
+    return (os.environ.get("INVARIEX_MCP_TOOLS") or "core").strip()
+
+
+def listed_tools(profile: str | None = None) -> list[dict[str, Any]]:
+    """Tools to advertise: ``core`` (default), ``all``, or a comma list of names."""
+    profile = tool_profile() if profile is None else profile
+    if profile == "all":
+        return TOOLS
+    wanted = (
+        set(CORE_TOOLS)
+        if profile == "core"
+        else {n if n.startswith("invariex_") else "invariex_" + n for n in profile.split(",")}
+        | {"invariex_session_start", "invariex_session_finish"}
+    )
+    return [t for t in TOOLS if t["name"] in wanted]
+
 
 def _text(text: str, is_error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
