@@ -156,6 +156,7 @@ def _verify(engine: str, case: dict, pre: Path, fixed: Path) -> list[Leg]:
     """Run an engine over the bug files of both revisions: fail on old, clean on fixed."""
     from .asynccheck import analyze_python
     from .eviction import analyze_source as analyze_eviction
+    from .fstoctou import analyze_source as analyze_fstoctou
     from .lockdiscipline import analyze_source
     from .stalefuture import analyze_source as analyze_stalefuture
 
@@ -164,6 +165,7 @@ def _verify(engine: str, case: dict, pre: Path, fixed: Path) -> list[Leg]:
         "asynccheck": analyze_python,
         "eviction": analyze_eviction,
         "stalefuture": analyze_stalefuture,
+        "fstoctou": analyze_fstoctou,
     }
     if engine not in analyzers:
         return [Leg("fail on old", "", "skipped", f"engine {engine!r} not wired here")]
