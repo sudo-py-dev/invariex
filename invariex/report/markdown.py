@@ -88,6 +88,12 @@ def _schedule_block(f) -> list[str]:
         if kind == "deadlock":
             out.append(f"{n}. **deadlock**: every unfinished thread is waiting and none can move")
             continue
+        if kind == "cycle":
+            out.append(f"{n}. *the steps below repeat forever:*")
+            continue
+        if kind == "livelock":
+            out.append(f"{n}. **livelock**: back to the start of the cycle, no thread finishes")
+            continue
         who = f"thread {s['thread']}" if kind != "fault" else "environment"
         out.append(f"{n}. {who}: `{s['op']}`" + (" (crash)" if kind == "crash" else ""))
     return [*out, ""]

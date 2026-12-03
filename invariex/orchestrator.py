@@ -183,7 +183,7 @@ class Orchestrator:
         patch_path = lead.patch.path if lead.patch and verified else None
         cand.patch_path = patch_path
         cand.phase = Phase.DONE
-        if any(step.get("kind") == "deadlock" for step in trace):
+        if any(step.get("kind") in ("deadlock", "livelock") for step in trace):
             cand.impact = ImpactClass.DEADLOCK  # the checker's own verdict, not a text guess
         else:
             cand.impact = classify_impact(cand.description, job.hint)

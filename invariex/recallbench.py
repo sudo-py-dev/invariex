@@ -79,7 +79,7 @@ def detect(engine: str, path: Path, rounds: int = 150, seed: int = 0) -> bool:
         from .checker import check
 
         res = check(_load(path, f"recall_{path.parent.name}_{path.stem}").MODEL)
-        return res.verdict in ("violation", "deadlock")
+        return res.verdict in ("violation", "deadlock", "livelock")
     if engine == "lin":
         from .linearizability import hunt_module
 

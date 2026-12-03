@@ -136,6 +136,11 @@ class RunCheck(Tool):
                 "verdict": res.verdict,
                 "trace": res.trace,
                 "schedule": "" if res.ok else format_schedule(res.trace),
+                "preemptions": res.preemptions,
+                "minimized": res.minimized,
+                "preemption_bound": res.preemption_bound,
+                "unreached": res.unreached,
+                "liveness": res.liveness,
             }
         else:
             # A model the agent wrote: untrusted code, so it runs in the sandbox.
@@ -145,29 +150,52 @@ class RunCheck(Tool):
                 return ToolResult(False, f"refusing to run untrusted model code: {e}")
             except RunnerError as e:
                 return ToolResult(False, f"cannot check {spec_module}: {e}")
+        from ..checker import verdict_label
+
+        unreached = result.get("unreached") or []
         if result["ok"]:
             verdict = "OK" if result["exhausted"] else "INCONCLUSIVE (search did not finish)"
+            text = (
+                f"{verdict}: no invariant violation in {result['explored']} states "
+                f"(bound: {result['bound']})."
+            )
+            if unreached and result["exhausted"]:
+                text = (
+                    f"VACUOUS: {text} These `reachable` properties never held: "
+                    f"{', '.join(unreached)}. The model never reached the situation the bug "
+                    "needs; revise the model before treating this as clean."
+                )
             return ToolResult(
                 True,
-                f"{verdict}: no invariant violation in {result['explored']} states "
-                f"(bound: {result['bound']}).",
+                text,
                 {
                     "ok": True,
                     "bound": result["bound"],
                     "explored": result["explored"],
                     "exhausted": result["exhausted"],
+                    "verdict": result.get("verdict") or "ok",
+                    "unreached": unreached,
+                    "preemption_bound": result.get("preemption_bound"),
+                    "liveness": result.get("liveness", ""),
                 },
             )
         steps = result["schedule"]
-        label = "DEADLOCK" if result.get("verdict") == "deadlock" else "COUNTEREXAMPLE"
+        label = verdict_label(result.get("verdict") or "violation")
+        pre = result.get("preemptions")
+        note = ""
+        if pre is not None:
+            how = "fewest possible" if result.get("minimized") else "as found"
+            note = f"\n(preemptions: {pre}, {how})"
         return ToolResult(
             True,  # the tool ran fine; the *model* has a counterexample
-            f"{label} ({result['violated']}) within {result['bound']}:\n{steps}",
+            f"{label} ({result['violated']}) within {result['bound']}:\n{steps}{note}",
             {
                 "ok": False,
                 "bound": result["bound"],
                 "violated": result["violated"],
                 "verdict": result.get("verdict") or "violation",
                 "trace": result["trace"],
+                "preemptions": pre,
+                "minimized": bool(result.get("minimized")),
             },
         )

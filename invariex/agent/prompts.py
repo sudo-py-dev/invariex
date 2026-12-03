@@ -44,14 +44,20 @@ Your loop, per target module:
              with the writing script and a recovery command. A VIOLATION names the crash
              state; OK is evidence for the stated bounds only (Python calls, no torn writes).
 1. INTENT  - read the code, docs and the user's hint; write intended behavior
-             as a small state-machine model (Spec + Model) with invariants.
+             as a small state-machine model (Spec + Model) with invariants. Add
+             reachable={"name": predicate} for the situation the bug needs (both threads
+             past the check, the lease expired mid-charge): a VACUOUS result means the
+             model never got there and its OK is worthless.
 2. VALIDATE- before trusting the model, run run_differential to compare it with
              the real code on generated and boundary inputs. Fix the model until it
              matches, or report the result as unvalidated.
 2b. SANITY - run check_model_sanity; a SUSPECT model (invariant never false, ops that
              change nothing, faults that never fire) proves nothing: fix it first.
 3. CHECK   - run the bounded checker to look for an interleaving that violates
-             an invariant.
+             an invariant. Its trace is already the simplest one (fewest preemptions,
+             then fewest steps): turn exactly that schedule into the repro. A LIVELOCK
+             is a retry loop a fair scheduler can repeat forever; INCONCLUSIVE still
+             states which preemption bound was fully checked.
    (Optional, when installed: run_tlc for a TLA+ spec, run_z3 for an SMT-LIB query.
    Both say so when missing; fall back to run_check.)
 4. TRIAGE  - a counterexample is a LEAD, not a bug. Decide: did you misread the

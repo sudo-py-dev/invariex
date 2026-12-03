@@ -56,7 +56,16 @@ TOOLS: list[dict[str, Any]] = [
         "outputSchema": {
             "type": "object",
             "properties": {
-                "verdict": {"enum": ["ok", "violation", "deadlock", "inconclusive"]},
+                "verdict": {
+                    "enum": [
+                        "ok",
+                        "violation",
+                        "deadlock",
+                        "livelock",
+                        "inconclusive",
+                        "vacuous",
+                    ]
+                },
                 "bound": {"type": "string"},
                 "explored": {"type": "integer"},
                 "exhausted": {
@@ -65,6 +74,29 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "schedule": {"type": "string"},
                 "violated": {"type": "string"},
+                "preemptions": {
+                    "type": ["integer", "null"],
+                    "description": "Preemptive context switches in the schedule.",
+                },
+                "minimized": {
+                    "type": "boolean",
+                    "description": "The schedule has the fewest preemptions, then fewest steps.",
+                },
+                "preemption_bound": {
+                    "type": ["integer", "null"],
+                    "description": "After the budget ran out: every schedule with at most "
+                    "this many preemptions was checked.",
+                },
+                "unreached": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "`reachable` properties that never held (vacuous model).",
+                },
+                "liveness": {"type": "string"},
+                "trace": {
+                    "type": "string",
+                    "description": "One line per step with the state it changed.",
+                },
             },
             "required": ["verdict", "bound", "explored", "exhausted", "schedule", "violated"],
         },
@@ -132,7 +164,7 @@ def _tool_list_specs(_: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
-    from ..checker import check, format_schedule
+    from ..checker import check, format_schedule, format_trace, verdict_label
     from ..specs import load_model
 
     spec = args.get("spec")
@@ -150,19 +182,30 @@ def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
         return _text(f"cannot load spec '{spec}': {e}", is_error=True)
     res = check(model, max_threads=max_threads, max_states=max_states)
     schedule = format_schedule(res.trace)
+    trace = format_trace(res.trace, model.initial) if res.trace else ""
     if res.ok:
         if not res.exhausted:
             summary = (
                 f"INCONCLUSIVE: no violation in {res.explored} states ({res.bound}); "
                 "the search did not finish, so this is not a clean result."
             )
+        elif res.verdict == "vacuous":
+            summary = (
+                f"VACUOUS: no violation in {res.explored} states ({res.bound}), but these "
+                f"`reachable` properties never held: {', '.join(res.unreached)}. The model "
+                "never reached the situation it was written for; fix it before trusting this."
+            )
         else:
             summary = f"OK: no invariant violation in {res.explored} states ({res.bound})."
     else:
-        label = "DEADLOCK" if res.verdict == "deadlock" else "COUNTEREXAMPLE"
-        summary = f"{label} ({res.violated}) within {res.bound}"
+        summary = f"{verdict_label(res.verdict)} ({res.violated}) within {res.bound}"
         if schedule:
             summary += f"\n  schedule: {schedule}"
+        if res.preemptions is not None:
+            how = "minimal" if res.minimized else "as found"
+            summary += f"\n  preemptions: {res.preemptions} ({how})"
+        if trace:
+            summary += "\n" + trace
     return {
         **_text(summary),
         "structuredContent": {
@@ -172,6 +215,12 @@ def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
             "exhausted": res.exhausted,
             "schedule": schedule,
             "violated": res.violated,
+            "preemptions": res.preemptions,
+            "minimized": res.minimized,
+            "preemption_bound": res.preemption_bound,
+            "unreached": res.unreached,
+            "liveness": res.liveness,
+            "trace": trace,
         },
     }
 

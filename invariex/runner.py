@@ -37,6 +37,9 @@ if mode == "check":
         "ok": r.ok, "exhausted": r.exhausted, "bound": r.bound, "explored": r.explored,
         "violated": getattr(r, "violated", None), "verdict": r.verdict, "trace": r.trace,
         "schedule": "" if r.ok else format_schedule(r.trace),
+        "preemptions": r.preemptions, "minimized": r.minimized,
+        "preemption_bound": r.preemption_bound, "unreached": r.unreached,
+        "liveness": r.liveness,
     }, default=list))
 elif mode == "sanity":
     from invariex.checker import ConcurrencyModel

@@ -80,7 +80,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    from .checker import check, format_schedule
+    from .checker import DEFAULT_MAX_STATES, check, format_schedule, format_trace, verdict_label
     from .specs import load_model
 
     try:
@@ -88,17 +88,26 @@ def _cmd_check(args: argparse.Namespace) -> int:
     except (ImportError, ValueError) as e:
         print(f"cannot load spec: {e}", file=sys.stderr)
         return 2
-    res = check(model, max_threads=args.max_threads)
-    if res.ok and not res.exhausted:
-        print(f"INCONCLUSIVE: no violation in {res.explored} states ({res.bound})")
-        return 0
+    res = check(
+        model,
+        max_threads=args.max_threads,
+        max_states=args.max_states or DEFAULT_MAX_STATES,
+        minimize=not args.no_minimize,
+        preemption_bound=args.preemption_bound,
+        liveness=not args.no_liveness,
+    )
+    label = verdict_label(res.verdict)
     if res.ok:
-        print(f"OK: no violation in {res.explored} states ({res.bound})")
-        return 0
-    steps = format_schedule(res.trace)
-    label = "DEADLOCK" if res.verdict == "deadlock" else "COUNTEREXAMPLE"
+        print(f"{label}: no violation in {res.explored} states ({res.bound})")
+        # A never-reached `reachable` property means the clean run says little: fail CI.
+        return 1 if res.verdict == "vacuous" else 0
     print(f"{label} ({res.violated}) within {res.bound}")
-    print(f"  schedule: {steps}")
+    print(f"  schedule: {format_schedule(res.trace)}")
+    if res.preemptions is not None:
+        how = "minimal: fewest preemptions, then fewest steps" if res.minimized else "as found"
+        print(f"  preemptions: {res.preemptions}, steps: {len(res.trace)} ({how})")
+    if args.trace:
+        print(format_trace(res.trace, model.initial))
     return 1
 
 
@@ -259,6 +268,28 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("check", help="run the bounded checker on one spec")
     c.add_argument("spec", help="spec name (e.g. toctou) or module path invariex.specs.toctou")
     c.add_argument("--max-threads", type=int, default=None, dest="max_threads")
+    c.add_argument("--max-states", type=int, default=None, dest="max_states")
+    c.add_argument("--trace", action="store_true", help="print each step with the state it changed")
+    c.add_argument(
+        "--no-minimize",
+        action="store_true",
+        dest="no_minimize",
+        help="report the first trace found, not the fewest-preemption one",
+    )
+    c.add_argument(
+        "--preemption-bound",
+        type=int,
+        default=2,
+        dest="preemption_bound",
+        help="if the state budget runs out, check every schedule with this many "
+        "preemptions or fewer (default 2)",
+    )
+    c.add_argument(
+        "--no-liveness",
+        action="store_true",
+        dest="no_liveness",
+        help="skip the livelock search for models with retry loops",
+    )
     c.set_defaults(func=_cmd_check)
 
     t = sub.add_parser("targets", help="rank a repo's files by concurrency risk and stated intent")
