@@ -99,10 +99,10 @@
         "note": "cross-thread loop startup: call_later ran before run_forever in the new thread, so the first token renewal could schedule onto a loop that was not running yet; the race is between a thread start and a loop call, which no current engine models"
       },
       "expected": {
-        "selected_in_budget": false,
+        "selected_in_budget": true,
         "verification": "uncovered"
       },
-      "provenance": "pinned upstream tags v7.1.1 and v7.2.0; fix listed in the v7.2.0 release notes (#3897), single-file diff in redis/auth/token_manager.py; security-adjacent: the raced code renews auth tokens; discovery measured on the pinned trees with lifecycle-aware find_targets: token_manager.py rank 16 (pre) / 17 (fixed) with identical scores (the fix restructures thread startup, no concurrency signal)"
+      "provenance": "pinned upstream tags v7.1.1 and v7.2.0; fix listed in the v7.2.0 release notes (#3897), single-file diff in redis/auth/token_manager.py; security-adjacent: the raced code renews auth tokens; discovery measured on the pinned trees with lifecycle-aware find_targets: token_manager.py rank 16 (pre) / 17 (fixed) with identical scores (the fix restructures thread startup, no concurrency signal); discovery initially missed (rank 16 pre / 17 fixed, identical scores), closed by the cross-thread-loop ranker signal: pre v7.1.1 ranks token_manager.py 4 (score 113) because it runs the loop in a threading.Thread and schedules with bare loop.call_later and never call_soon_threadsafe, while fixed v7.2.0 uses call_soon_threadsafe after a loop_ready handshake and drops back to rank 17 (score 41)"
     }
   ]
 }

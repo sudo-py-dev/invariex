@@ -112,6 +112,16 @@ DISCIPLINE_BASE = 30
 DISCIPLINE_EXTRA = 6
 DISCIPLINE_FIELDS_CAP = 4
 
+# Cross-thread loop scheduling: asyncio documents loop.call_soon / call_later / call_at
+# as NOT thread-safe; the only legal cross-thread entry point is call_soon_threadsafe.
+# A file that runs a loop inside a threading.Thread and schedules onto it with the bare
+# methods, without call_soon_threadsafe anywhere, is an ordering/startup race by
+# construction, so it scores at the top of the scale, like lock discipline.
+CROSS_THREAD_LOOP_BASE = 40
+CROSS_THREAD_LOOP_EXTRA = 8
+CROSS_THREAD_LOOP_SITES_CAP = 5
+_BARE_LOOP_SCHEDULE = re.compile(r"\bloop\.call_(?:soon|later|at)\(")
+
 # Stated lock intent: Java/Kotlin @GuardedBy, Clang thread-safety attributes, Python comments.
 _GUARDED = re.compile(
     r"@GuardedBy\(\s*[\"']?([\w.]+)|\b(?:PT_)?GUARDED_BY\(\s*([\w.]+)|"
@@ -235,10 +245,24 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
             t.intents.append(Hit(n, "test", reveal_hidden(line)[:200]))
     if not scored and not (is_doc and t.intents):
         return None
+    if not is_doc and ext == ".py":
+        bare_sites = [m.start() for m in _BARE_LOOP_SCHEDULE.finditer(text)]
+        if (
+            bare_sites
+            and "threading.Thread" in text
+            and ("run_forever" in text or "run_until_complete" in text)
+            and "call_soon_threadsafe" not in text
+        ):
+            t.signals["cross-thread-loop"] = len(bare_sites)
+            for pos in bare_sites[:6]:
+                n = text.count("\n", 0, pos) + 1
+                line = text.splitlines()[n - 1].strip()
+                scored.append((10, Hit(n, "cross-thread-loop", reveal_hidden(line)[:160])))
     weights = {k: v[0] for k, v in SIGNALS.items()}
     weights["guarded-by"] = 3
     weights["evict-and-dispose"] = 8
     n_disc = t.signals.pop("lock-discipline", 0)
+    n_xt = t.signals.pop("cross-thread-loop", 0)
     weights["async-check-act"] = 8
     # Diminishing returns per kind (so 200 `.send(` calls do not outrank one real hazard),
     # and a bonus for files mixing several kinds of hazard.
@@ -247,6 +271,11 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
     if n_disc:
         t.signals["lock-discipline"] = n_disc
         t.score += DISCIPLINE_BASE + DISCIPLINE_EXTRA * (min(n_disc, DISCIPLINE_FIELDS_CAP) - 1)
+    if n_xt:
+        t.signals["cross-thread-loop"] = n_xt
+        t.score += CROSS_THREAD_LOOP_BASE + CROSS_THREAD_LOOP_EXTRA * (
+            min(n_xt, CROSS_THREAD_LOOP_SITES_CAP) - 1
+        )
     if t.is_test:
         t.score //= 3  # tests mention primitives; the code under test is the target
     scored.sort(key=lambda x: (-x[0], x[1].line))
