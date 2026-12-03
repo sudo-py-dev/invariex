@@ -68,15 +68,14 @@
       ],
       "budget": 5,
       "verification": {
-        "engine": null,
-        "status": "uncovered",
-        "note": "stale-future race: _process_keepalive checked self._waiter without checking .done(), so a keepalive callback landing between data_received and the waiter's creation closed a live connection; the check and the act are in different callbacks, which no current engine joins"
+        "engine": "stalefuture"
       },
       "expected": {
         "selected_in_budget": false,
-        "verification": "uncovered"
+        "fail_on_old": true,
+        "pass_on_fixed": true
       },
-      "provenance": "pinned upstream tags v3.10.5 and v3.10.6; fix released in 3.10.6 (2024-09-24, aiohttp changelog), a one-line self._waiter.done() guard in web_protocol.py; discovery measured on the pinned trees with lifecycle-aware find_targets: web_protocol.py rank 12 on both revisions with identical scores (the fix adds one condition, no concurrency signal)"
+      "provenance": "pinned upstream tags v3.10.5 and v3.10.6; fix released in 3.10.6 (2024-09-24, aiohttp changelog), a one-line self._waiter.done() guard in web_protocol.py; discovery measured on the pinned trees with lifecycle-aware find_targets: web_protocol.py rank 12 on both revisions with identical scores (the fix adds one condition, no concurrency signal); verification closed by the stalefuture engine: v3.10.5's _process_keepalive acts on self._waiter guarded only by its presence (line 449, calls self.force_close()), flagged; v3.10.6 tracks request progress explicitly and reads clean; no other aiohttp file flags"
     },
     {
       "id": "redis_token_manager_startup",

@@ -157,11 +157,13 @@ def _verify(engine: str, case: dict, pre: Path, fixed: Path) -> list[Leg]:
     from .asynccheck import analyze_python
     from .eviction import analyze_source as analyze_eviction
     from .lockdiscipline import analyze_source
+    from .stalefuture import analyze_source as analyze_stalefuture
 
     analyzers = {
         "lockdiscipline": analyze_source,
         "asynccheck": analyze_python,
         "eviction": analyze_eviction,
+        "stalefuture": analyze_stalefuture,
     }
     if engine not in analyzers:
         return [Leg("fail on old", "", "skipped", f"engine {engine!r} not wired here")]
