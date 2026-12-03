@@ -1,6 +1,8 @@
 import io
 import json
 
+import pytest
+
 from invariex.mcp import dispatch, handle_message, serve_stdio
 from invariex.mcp.handlers import TOOLS
 
@@ -53,11 +55,36 @@ def test_dispatch_list_specs():
 def test_dispatch_check_counterexample():
     out = dispatch("invariex_check", {"spec": "toctou"})
     assert "COUNTEREXAMPLE" in out["content"][0]["text"]
+    assert out["structuredContent"]["verdict"] == "violation"
+    assert out["structuredContent"]["schedule"]
+
+
+def test_dispatch_check_structured_budget_result():
+    out = dispatch("invariex_check", {"spec": "lost_update", "max_threads": 1, "max_states": 1})
+
+    assert not out["isError"]
+    assert out["structuredContent"]["verdict"] == "inconclusive"
+    assert out["structuredContent"]["explored"] == 1
+    assert out["structuredContent"]["exhausted"] is False
+    assert out["structuredContent"]["schedule"] == ""
+
+
+def test_dispatch_check_rejects_invalid_state_budget():
+    out = dispatch("invariex_check", {"spec": "lost_update", "max_states": True})
+    assert out["isError"]
+    assert "max_states" in out["content"][0]["text"]
 
 
 def test_dispatch_check_missing_arg():
     out = dispatch("invariex_check", {})
     assert out["isError"] is True
+
+
+@pytest.mark.parametrize("bound", [-1, 0, False, 1.5, "2"])
+def test_dispatch_check_rejects_invalid_thread_bound(bound):
+    out = dispatch("invariex_check", {"spec": "toctou", "max_threads": bound})
+    assert out["isError"] is True
+    assert "positive integer" in out["content"][0]["text"]
 
 
 def test_dispatch_unknown_tool():
@@ -112,6 +139,39 @@ def test_serve_stdio_parse_error():
     serve_stdio(stdin=io.StringIO("not json\n"), stdout=out)
     resp = json.loads(out.getvalue())
     assert resp["error"]["code"] == -32700
+
+
+def test_stdio_recovers_after_invalid_messages():
+    requests = [
+        [],
+        {"id": 1, "method": "initialize", "params": "invalid"},
+        {"id": 3, "method": "prompts/get", "params": {"name": "hunt", "arguments": [1]}},
+        {"id": 2, "method": "ping"},
+    ]
+    out = io.StringIO()
+    serve_stdio(stdin=io.StringIO("\n".join(map(json.dumps, requests))), stdout=out)
+    invalid_request, invalid_params, invalid_prompt, ping = map(
+        json.loads, out.getvalue().splitlines()
+    )
+    assert invalid_request["error"]["code"] == -32600
+    assert invalid_params["error"]["code"] == -32602
+    assert invalid_prompt["error"]["code"] == -32602
+    assert ping["result"] == {}
+
+
+def test_metadata_mode_exposes_only_catalogs():
+    def request(method, **params):
+        return handle_message({"id": 1, "method": method, "params": params}, metadata_only=True)
+
+    assert set(request("initialize")["result"]["capabilities"]) == {"tools"}
+    assert {tool["name"] for tool in request("tools/list")["result"]["tools"]} == {
+        "invariex_list_specs",
+        "invariex_languages",
+    }
+    assert not request("tools/call", name="invariex_list_specs")["result"]["isError"]
+    assert "error" in request("tools/call", name="invariex_languages", arguments={"detect": "."})
+    assert "error" in request("tools/call", name="invariex_scan")
+    assert "error" in request("prompts/get", name="hunt")
 
 
 # ---- host-driven sessions (no API key: the MCP client's model is the agent) ----
@@ -176,7 +236,8 @@ def test_prompts_list_and_get():
             "params": {"name": "hunt", "arguments": {"hint": "double charge"}},
         }
     )
-    assert "double charge" in got["result"]["messages"][0]["content"]["text"]
+    text = got["result"]["messages"][0]["content"]["text"]
+    assert json.loads(text.splitlines()[-1]) == {"repo": ".", "hint": "double charge"}
     bad = handle_message(
         {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "nope"}}
     )

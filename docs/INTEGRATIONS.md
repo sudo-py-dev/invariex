@@ -33,7 +33,7 @@ Every tool except `invariex_session_start` takes the `session` id.
 | Tool | What it does |
 |------|--------------|
 | `invariex_list_specs` | List the built-in concurrency spec models |
-| `invariex_check` | Bounded-check one built-in spec; returns a counterexample schedule or OK |
+| `invariex_check` | Bounded-check one built-in spec and return a verdict, search statistics, and any counterexample schedule |
 | `invariex_report` | Return the Markdown report for a stored job |
 | `invariex_languages` | List supported languages/repro backends, or detect a repo's |
 | `invariex_scan` | Autonomous scan that calls the Anthropic API from the server (only with `ANTHROPIC_API_KEY`), or checks a built-in `spec` offline |
@@ -41,6 +41,13 @@ Every tool except `invariex_session_start` takes the `session` id.
 The server also sends MCP `instructions` describing this flow, and a **`hunt`
 prompt** (in Claude Code: `/mcp__invariex__hunt`), so you can just say
 *"hunt for races in this repo with invariex"*.
+
+`invariex_check` accepts a built-in `spec`, an optional `max_threads` cap, and an
+optional `max_states` budget for exhaustive exploration. It returns readable text
+and `structuredContent` with a `verdict` of `ok`, `violation`, `deadlock`, or
+`inconclusive`. `ok` covers the reported bounds. When the state budget cuts off
+exploration, an unsuccessful fallback sample yields `inconclusive`. A violation
+in the initial state has an empty schedule because it requires no steps.
 
 ## The launch command
 

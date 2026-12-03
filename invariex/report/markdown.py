@@ -12,30 +12,28 @@ _PREAMBLE = (
 
 
 def to_markdown(job: Job) -> str:
+    leads = [c for c in job.candidates if not c.proven and c.counterexample]
     lines = [
         "# invariex report",
         "",
-        f"- Repo: `{job.repo_path}` @ `{job.repo_sha or 'working tree'}`",
-        f"- Hint: {job.hint or '(none)'}",
-        f"- Targets: {', '.join(job.target_modules) or '(auto)'}",
-        (
-            f"- Proven findings: **{len(job.findings)}** "
-            f"(from {len(job.candidates)} candidate leads)"
-        ),
-        "",
-        _PREAMBLE,
+        f"- **Status:** {job.status}",
+        f"- **Repository:** `{job.repo_path}` @ `{job.repo_sha or 'working tree'}`",
+        f"- **Targets:** {', '.join(job.target_modules) or 'Automatic selection'}",
+        f"- **Hint:** {job.hint or 'None'}",
         "",
     ]
-    lines += _summary_section(job)
+    lines += _summary_section(job, len(leads))
     lines += _warnings_section(job)
-    leads = [c for c in job.candidates if not c.proven and c.counterexample]
     if not job.findings:
-        lines.append("_No proven bugs. Candidate leads without a failing test are not findings._")
+        lines.append("**No proven bugs recorded.**")
         lines += _leads_section(leads)
         return "\n".join(lines)
+    lines += ["## Findings", "", _PREAMBLE, ""]
     for i, f in enumerate(job.findings, 1):
         lines += [
-            f"## {i}. [{f.severity.value.upper()}] {f.target}",
+            f"### {i}. [{f.severity.value.upper()}] {f.target}",
+            "",
+            f.description,
             "",
             f"- **Impact:** {f.impact.value}",
             f"- **Bound:** {f.bound}",
@@ -47,8 +45,6 @@ def to_markdown(job: Job) -> str:
             else "- **Verified by:** _(not recorded)_",
             f"- **Fix:** {_fix_line(f)}",
             "",
-            f.description,
-            "",
             *_schedule_block(f),
             *_reproduce_block(f),
         ]
@@ -56,8 +52,7 @@ def to_markdown(job: Job) -> str:
     return "\n".join(lines)
 
 
-def _summary_section(job: Job) -> list[str]:
-    leads = [c for c in job.candidates if not c.proven and c.counterexample]
+def _summary_section(job: Job, lead_count: int) -> list[str]:
     sev: dict[str, int] = {}
     for f in job.findings:
         sev[f.severity.value] = sev.get(f.severity.value, 0) + 1
@@ -68,26 +63,20 @@ def _summary_section(job: Job) -> list[str]:
         1 for f in job.findings if (f.model_validation or {}).get("status") == "validated"
     )
     by_sev = ", ".join(f"{n} {s}" for s, n in sorted(sev.items())) or "none"
-    out = [
+    return [
         "## Summary",
         "",
-        "| | |",
+        "| Metric | Result |",
         "|---|---|",
         f"| Proven findings | {len(job.findings)} ({by_sev}) |",
-        f"| Unproven leads | {len(leads)} |",
+        f"| Candidate leads | {len(job.candidates)} |",
+        f"| Unproven leads | {lead_count} |",
         f"| Models validated against the code | {validated}/{len(job.findings)} |",
         f"| Fixes verified (fail -> pass) | {verified}/{len(job.findings)} |",
         f"| Model checks / revisions used | {job.calls_used}/{job.budget_calls} |",
         f"| Model | `{job.model_version}` |",
         "",
     ]
-    if job.findings:
-        out += ["| # | Severity | Target | Impact | Fix |", "|---|---|---|---|---|"]
-        for i, f in enumerate(job.findings, 1):
-            fix = (f.fix_verification or {}).get("status", "none")
-            out.append(f"| {i} | {f.severity.value} | `{f.target}` | {f.impact.value} | {fix} |")
-        out.append("")
-    return out
 
 
 def _schedule_block(f) -> list[str]:

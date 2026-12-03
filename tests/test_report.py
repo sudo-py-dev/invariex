@@ -108,6 +108,8 @@ def test_codehawk_export_shape_and_unproven_leads(tmp_path):
 
     job = _traced_job()
     lead = Candidate(target="other.rs", counterexample={"ok": False}, description="maybe")
+    lead.proof_note = "reproduction timed out"
+    job.status = "failed"
     job.candidates.append(lead)
     out = to_codehawk(job)
     f = out["findings"][0]
@@ -118,6 +120,8 @@ def test_codehawk_export_shape_and_unproven_leads(tmp_path):
     assert "cargo test --test repro" in f["description"] and "git apply" in f["fix"]
     assert "exploit" not in f  # quality-track shape
     assert any("other.rs" in n for n in out["notes"])  # leads are notes, not findings
+    assert any("reproduction timed out" in n for n in out["notes"])
+    assert any("failed" in n and "incomplete" in n for n in out["notes"])
     assert len(out["findings"]) == 1
 
 

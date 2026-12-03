@@ -90,12 +90,13 @@ class Collector:
         self.transcript: list[dict[str, Any]] = []
         self._validation: dict[str, Any] | None = None
         self._last_test_path = ""
-        self._seen: set[tuple] = set()
+        self._by_signature: dict[tuple, Lead] = {}
+        self._current: Lead | None = None
         self.warnings: list[dict[str, Any]] = []
 
     @property
     def current(self) -> Lead | None:
-        return self.leads[-1] if self.leads else None
+        return self._current
 
     def revision_budget_left(self) -> int:
         return max(0, self.max_revisions - len(self.revisions))
@@ -117,13 +118,23 @@ class Collector:
             if w not in self.warnings and len(self.warnings) < 50:
                 self.warnings.append(w)
         if data.get("ok") is False and "trace" in data:
-            sig = _signature(data)
-            if sig not in self._seen and len(self.leads) < self.max_leads:
-                self._seen.add(sig)
+            sig = (
+                tool,
+                str(tool_input.get("spec_module", "")),
+                str(data.get("violated", "")),
+                _signature(data),
+            )
+            previous = self._current
+            self._current = self._by_signature.get(sig)
+            if self._current is None and len(self.leads) < self.max_leads:
                 replay = build_replay(tool, tool_input, data)
                 if replay is not None:
                     data = {**data, "replay": replay}
-                self.leads.append(Lead(data, validation=self._validation))
+                self._current = Lead(data, validation=self._validation)
+                self.leads.append(self._current)
+                self._by_signature[sig] = self._current
+            if self._current is not previous:
+                self._last_test_path = ""
         if tool == "run_differential" and data:
             self._validation = data
             if self.current is not None:

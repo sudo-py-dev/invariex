@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..checker import DEFAULT_MAX_STATES
 from .session import SESSION_TOOLS
 from .session import dispatch as _session_dispatch
 from .session import handles as _session_handles
@@ -25,20 +26,47 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "invariex_check",
         "description": (
-            "Run the bounded interleaving checker on one concurrency spec and "
-            "return OK or a concrete counterexample schedule. Exhaustive within "
-            "the bound, not an unbounded proof."
+            "Check one built-in concurrency model. Use invariex_list_specs to discover names. "
+            "Returns a bounded verdict, search statistics, and a schedule for a model violation "
+            "or deadlock. An inconclusive verdict means the state budget was reached."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "spec": {
                     "type": "string",
-                    "description": "Spec name (e.g. 'toctou') or module path.",
+                    "minLength": 1,
+                    "description": "Built-in short name or fully qualified built-in module name.",
                 },
-                "max_threads": {"type": "integer", "description": "Optional thread bound."},
+                "max_threads": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Cap on model threads. Omit to use the model's thread count.",
+                },
+                "max_states": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": DEFAULT_MAX_STATES,
+                    "default": DEFAULT_MAX_STATES,
+                    "description": "State budget for exhaustive search before fallback sampling.",
+                },
             },
             "required": ["spec"],
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "verdict": {"enum": ["ok", "violation", "deadlock", "inconclusive"]},
+                "bound": {"type": "string"},
+                "explored": {"type": "integer"},
+                "exhausted": {
+                    "type": "boolean",
+                    "description": "False if the state budget cut off exhaustive exploration.",
+                },
+                "schedule": {"type": "string"},
+                "violated": {"type": "string"},
+            },
+            "required": ["verdict", "bound", "explored", "exhausted", "schedule", "violated"],
         },
     },
     {
@@ -108,23 +136,44 @@ def _tool_check(args: dict[str, Any]) -> dict[str, Any]:
     from ..specs import load_model
 
     spec = args.get("spec")
-    if not spec:
-        return _text("missing required argument: spec", is_error=True)
+    if not isinstance(spec, str) or not spec.strip():
+        return _text("spec must be a non-empty built-in spec name", is_error=True)
+    max_threads = args.get("max_threads")
+    if max_threads is not None and (type(max_threads) is not int or max_threads < 1):
+        return _text("max_threads must be a positive integer", is_error=True)
+    max_states = args.get("max_states", DEFAULT_MAX_STATES)
+    if type(max_states) is not int or not 1 <= max_states <= DEFAULT_MAX_STATES:
+        return _text(f"max_states must be an integer from 1 to {DEFAULT_MAX_STATES}", is_error=True)
     try:
         model = load_model(spec)
     except (ImportError, ValueError) as e:
         return _text(f"cannot load spec '{spec}': {e}", is_error=True)
-    res = check(model, max_threads=args.get("max_threads"))
+    res = check(model, max_threads=max_threads, max_states=max_states)
+    schedule = format_schedule(res.trace)
     if res.ok:
         if not res.exhausted:
-            return _text(
+            summary = (
                 f"INCONCLUSIVE: no violation in {res.explored} states ({res.bound}); "
                 "the search did not finish, so this is not a clean result."
             )
-        return _text(f"OK: no invariant violation in {res.explored} states ({res.bound}).")
-    steps = format_schedule(res.trace)
-    label = "DEADLOCK" if res.verdict == "deadlock" else "COUNTEREXAMPLE"
-    return _text(f"{label} ({res.violated}) within {res.bound}\n  schedule: {steps}")
+        else:
+            summary = f"OK: no invariant violation in {res.explored} states ({res.bound})."
+    else:
+        label = "DEADLOCK" if res.verdict == "deadlock" else "COUNTEREXAMPLE"
+        summary = f"{label} ({res.violated}) within {res.bound}"
+        if schedule:
+            summary += f"\n  schedule: {schedule}"
+    return {
+        **_text(summary),
+        "structuredContent": {
+            "verdict": res.verdict,
+            "bound": res.bound,
+            "explored": res.explored,
+            "exhausted": res.exhausted,
+            "schedule": schedule,
+            "violated": res.violated,
+        },
+    }
 
 
 def _tool_scan(args: dict[str, Any]) -> dict[str, Any]:
@@ -148,12 +197,15 @@ def _tool_scan(args: dict[str, Any]) -> dict[str, Any]:
             is_error=True,
         )
     orch = Orchestrator(settings=settings)
-    job = orch.create_job(
-        repo_path=repo,
-        hint=args.get("hint", ""),
-        budget_calls=int(args.get("budget", 50)),
-    )
-    orch.run(job, spec_module=args.get("spec"))
+    try:
+        job = orch.create_job(
+            repo_path=repo,
+            hint=args.get("hint", ""),
+            budget_calls=int(args.get("budget", 50)),
+        )
+        orch.run(job, spec_module=args.get("spec"))
+    finally:
+        orch.store.close()
     lines = [
         f"job {job.id} - status {job.status}",
         f"candidates: {len(job.candidates)}  proven findings: {len(job.findings)}",
