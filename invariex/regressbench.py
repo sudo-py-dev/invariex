@@ -155,9 +155,14 @@ def run_case(case: dict, cache: Path = CACHE, limit: int = 50) -> CaseResult:
 def _verify(engine: str, case: dict, pre: Path, fixed: Path) -> list[Leg]:
     """Run an engine over the bug files of both revisions: fail on old, clean on fixed."""
     from .asynccheck import analyze_python
+    from .eviction import analyze_source as analyze_eviction
     from .lockdiscipline import analyze_source
 
-    analyzers = {"lockdiscipline": analyze_source, "asynccheck": analyze_python}
+    analyzers = {
+        "lockdiscipline": analyze_source,
+        "asynccheck": analyze_python,
+        "eviction": analyze_eviction,
+    }
     if engine not in analyzers:
         return [Leg("fail on old", "", "skipped", f"engine {engine!r} not wired here")]
     check = analyzers[engine]

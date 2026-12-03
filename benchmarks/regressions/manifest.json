@@ -17,15 +17,14 @@
       ],
       "budget": 5,
       "verification": {
-        "engine": null,
-        "status": "uncovered",
-        "note": "cross-file resource lifecycle: a container in poolmanager.py disposes pools whose connections are in use by code in connectionpool.py; no current engine models eviction versus in-flight use"
+        "engine": "eviction"
       },
       "expected": {
         "selected_in_budget": true,
-        "verification": "uncovered"
+        "fail_on_old": true,
+        "pass_on_fixed": true
       },
-      "provenance": "pinned upstream tags 1.26.15 and 1.26.16; fix diff reviewed; discovery first measured independently (Codex run, Dec 2026: ranks 6 and 8, identical scores across the fix), then re-measured after cross-file lifecycle tracking landed: poolmanager.py rank 4 (pre) / 8 (fixed), connectionpool.py rank 5 (pre) / 6 (fixed); the trees now score differently and both bug files make the budget only on the buggy revision"
+      "provenance": "pinned upstream tags 1.26.15 and 1.26.16; fix diff reviewed; discovery first measured independently (Codex run, Dec 2026: ranks 6 and 8, identical scores across the fix), closed by cross-file lifecycle tracking: poolmanager.py rank 4 (pre) / 8 (fixed), connectionpool.py rank 5 (pre) / 6 (fixed); verification closed by the eviction engine: self.pools disposes entries on eviction (line 174) while connection_from_pool_key hands them to callers (line 285) on 1.26.15, and 1.26.16 is clean because the disposal callback is gone"
     },
     {
       "id": "aiohttp_fileresponse_toctou",

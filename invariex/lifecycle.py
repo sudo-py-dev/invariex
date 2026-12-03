@@ -55,6 +55,7 @@ class Disposal:
     kind: str  # "evict-callback" or "evict-loop"
     text: str
     hints: set[str] = field(default_factory=set)  # name stems of what is disposed
+    container: str = ""  # attribute/name holding the evicted entries, when known
 
 
 @dataclass
@@ -135,6 +136,7 @@ def extract(text: str, rel: str = "") -> Facts:
                             "evict-callback",
                             lines[node.lineno - 1].strip()[:160],
                             _stems(*names, *params),
+                            names[0] if names else "",
                         )
                     )
                     break
@@ -160,6 +162,7 @@ def extract(text: str, rel: str = "") -> Facts:
                         "evicts from a container and disposes the value at line "
                         f"{closes[0].lineno}: " + lines[pops[0].lineno - 1].strip()[:120],
                         _stems(names),
+                        names,
                     )
                 )
     for node in ast.walk(tree):
