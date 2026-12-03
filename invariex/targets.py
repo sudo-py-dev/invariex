@@ -141,6 +141,7 @@ class Target:
     hits: list[Hit] = field(default_factory=list)  # strongest signal lines, file:line
     intents: list[Hit] = field(default_factory=list)  # stated invariants
     warnings: list[dict[str, Any]] = field(default_factory=list)
+    lifecycle_facts: Any = None  # lifecycle.Facts for .py files; link pass input
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -199,6 +200,14 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
         scored.append((10, Hit(r.write_line, "async-check-act", r.text()[:200])))
     if races:
         t.signals["async-check-act"] = len(races)
+    if not is_doc and ext == ".py":
+        from .lifecycle import extract
+
+        t.lifecycle_facts = extract(text, str(rel))
+        for d in t.lifecycle_facts.disposals:
+            scored.append((8, Hit(d.line, "evict-and-dispose", d.text)))
+        if t.lifecycle_facts.disposals:
+            t.signals["evict-and-dispose"] = len(t.lifecycle_facts.disposals)
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or len(line) > 400:
@@ -221,6 +230,7 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
         return None
     weights = {k: v[0] for k, v in SIGNALS.items()}
     weights["guarded-by"] = 3
+    weights["evict-and-dispose"] = 8
     n_disc = t.signals.pop("lock-discipline", 0)
     weights["async-check-act"] = 8
     # Diminishing returns per kind (so 200 `.send(` calls do not outrank one real hazard),
@@ -273,6 +283,7 @@ def find_targets(
             found.append(t)
         elif t.intents:
             docs.append(t)  # test names still inform intent
+    _apply_lifecycle_links(found)
     if history:
         from .history import apply_history
 
@@ -281,6 +292,35 @@ def find_targets(
     top = found[:limit]
     _attach_related_intent(top, docs)
     return top
+
+
+def _apply_lifecycle_links(found: list[Target]) -> None:
+    """Credit files whose classes a sibling module disposes on eviction.
+
+    A file only receives credit when it already ranks for some signal; the cross-file
+    edge raises its score, it does not create a target from nothing (lifecycle.py states
+    the inference limits).
+    """
+    from .lifecycle import DISPOSED_ELSEWHERE_CAP, DISPOSED_ELSEWHERE_SCORE, link
+
+    facts = {t.path: t.lifecycle_facts for t in found if t.lifecycle_facts is not None}
+    if not facts:
+        return
+    for b_path, sources in link(facts).items():
+        t = next((x for x in found if x.path == b_path), None)
+        if t is None:
+            continue
+        counted = sources[:DISPOSED_ELSEWHERE_CAP]
+        t.signals["disposed-elsewhere"] = len(sources)
+        t.score += DISPOSED_ELSEWHERE_SCORE * len(counted)
+        for a_path, d, names in counted:
+            t.hits.append(
+                Hit(
+                    0,
+                    "disposed-elsewhere",
+                    f"{', '.join(sorted(names))} disposed on eviction in {a_path}:{d.line}",
+                )
+            )
 
 
 def _attach_related_intent(targets: list[Target], docs: list[Target]) -> None:
