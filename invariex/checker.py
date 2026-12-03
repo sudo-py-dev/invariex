@@ -336,6 +336,15 @@ def check(
     seen: set = {key_of(root)}
     transitions = 0
     trace: list[dict] = []
+    if not model.invariant(root[0]):
+        return CheckResult(
+            ok=False,
+            bound=bound,
+            violated=model.invariant_desc or "invariant violated in the initial state",
+            verdict="violation",
+            explored=1,
+            reduction="symmetry" if sym else "none",
+        )
     if (dl := deadlock_result(root, root[0])) is not None:
         return dl
     stack = [moves(root)]

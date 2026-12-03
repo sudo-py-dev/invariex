@@ -55,6 +55,24 @@ def test_dispatch_list_specs():
 def test_dispatch_check_counterexample():
     out = dispatch("invariex_check", {"spec": "toctou"})
     assert "COUNTEREXAMPLE" in out["content"][0]["text"]
+    assert out["structuredContent"]["verdict"] == "violation"
+    assert out["structuredContent"]["schedule"]
+
+
+def test_dispatch_check_structured_budget_result():
+    out = dispatch("invariex_check", {"spec": "lost_update", "max_threads": 1, "max_states": 1})
+
+    assert not out["isError"]
+    assert out["structuredContent"]["verdict"] == "inconclusive"
+    assert out["structuredContent"]["explored"] == 1
+    assert out["structuredContent"]["exhausted"] is False
+    assert out["structuredContent"]["schedule"] == ""
+
+
+def test_dispatch_check_rejects_invalid_state_budget():
+    out = dispatch("invariex_check", {"spec": "lost_update", "max_states": True})
+    assert out["isError"]
+    assert "max_states" in out["content"][0]["text"]
 
 
 def test_dispatch_check_missing_arg():
@@ -218,7 +236,8 @@ def test_prompts_list_and_get():
             "params": {"name": "hunt", "arguments": {"hint": "double charge"}},
         }
     )
-    assert "double charge" in got["result"]["messages"][0]["content"]["text"]
+    text = got["result"]["messages"][0]["content"]["text"]
+    assert json.loads(text.splitlines()[-1]) == {"repo": ".", "hint": "double charge"}
     bad = handle_message(
         {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "nope"}}
     )

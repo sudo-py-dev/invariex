@@ -23,6 +23,18 @@ def test_safe_model_passes_and_counts():
     assert res.trace == []
 
 
+def test_invariant_is_checked_before_any_operation():
+    model = ConcurrencyModel(
+        "invalid initial state", {"balance": -1}, [], lambda s: s["balance"] >= 0
+    )
+
+    result = check(model)
+
+    assert result.verdict == "violation"
+    assert result.explored == 1
+    assert result.trace == []
+
+
 def test_counterexample_trace_is_concrete():
     # A single shared slot two threads both overwrite; invariant wants both writes.
     def w(state, tid):
