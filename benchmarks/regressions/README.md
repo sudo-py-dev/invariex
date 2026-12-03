@@ -14,6 +14,19 @@ capability moves in either direction.
    fixed one.
 2. **fail on old** - the case's verification engine flags the pre-fix revision.
 3. **pass on fixed** - the same check is clean on the fixed revision.
+4. **repro on old / repro on fixed** - the case's committed reproduction test
+   (`repros/`) is run against both trees: it must fail on the pre-fix revision and pass
+   on the fixed one. This is the prove-it gate's evidence, made re-runnable. The tests
+   import third-party packages from the `bench` dependency group
+   (`uv sync --group bench`); when one is missing the leg is *skipped*, not scored.
+   `--no-repro` runs the static legs only.
+
+The static legs (2, 3) and the repro legs (4) measure different things. A static
+engine flagging a file is a lead; a repro that fails on old and passes on fixed is a
+proven bug. The repro tests were written in Dec 2026 by an agent driving invariex over
+MCP *with knowledge of the upstream fix*, and each was accepted by the session's
+prove-it gate (three identical failing runs). They show the gate and the reproduction
+techniques work on real upstream code; they are not evidence of blind discovery.
 
 A ranking miss is therefore distinguishable from a verification failure. Cases whose
 bug class no engine covers yet carry `verification.engine: null` and score *uncovered*:
@@ -21,7 +34,8 @@ an honest zero, not a skipped row.
 
 ## Fetching and honesty
 
-Trees are fetched as tarballs from the pinned upstream repository into `.cache`
+Trees are fetched as tarballs from the pinned upstream repository (falling back to a
+shallow `git clone` of the pinned tag when the tarball host is unreachable) into `.cache`
 (not committed), never vendored: the discovery leg needs the whole repo, and the
 pinned references keep the source auditable. Offline with no cache, a case is
 *skipped*, never counted as a pass; `--require-network` turns skips into failures.

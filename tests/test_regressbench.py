@@ -140,3 +140,50 @@ def test_readme_table_matches_manifest():
         "README benchmark table is stale: regenerate it with "
         "`python -m invariex.regressbench --readme-table`"
     )
+
+
+REPRO = """
+import threading
+from pkg.pool import Pool
+
+
+def test_evict_races_put():
+    p = Pool()
+    p.put("a", 1)
+    p._lock.acquire()  # a put is in progress
+    try:
+        t = threading.Thread(target=p.evict, args=("a",))
+        t.start()
+        t.join(1)
+        assert t.is_alive(), "evict ran while put held the lock"
+    finally:
+        p._lock.release()
+        t.join(1)
+"""
+
+
+def test_repro_legs_fail_on_old_and_pass_on_fixed(tmp_path):
+    case = _case(tmp_path)
+    root = tmp_path / "bench"
+    (root / "repros").mkdir(parents=True)
+    (root / "repros" / "test_fixture.py").write_text(REPRO)
+    case["repro"] = {"test": "repros/test_fixture.py", "pythonpath": "."}
+    res = run_case(case, cache=tmp_path / "cache", root=root)
+    legs = {leg.name: leg for leg in res.legs}
+    assert legs["repro on old"].observed == "failed"
+    assert legs["repro on fixed"].observed == "passed"
+    assert res.as_expected
+    # The test file is removed from the trees after the run.
+    assert not list((tmp_path / "pre").rglob("test_fixture.py"))
+
+
+def test_repro_with_missing_dependency_is_skipped_not_scored(tmp_path):
+    case = _case(tmp_path)
+    root = tmp_path / "bench"
+    (root / "repros").mkdir(parents=True)
+    (root / "repros" / "test_fixture.py").write_text("import no_such_dep_xyz\n" + REPRO)
+    case["repro"] = {"test": "repros/test_fixture.py", "pythonpath": "."}
+    res = run_case(case, cache=tmp_path / "cache", root=root)
+    legs = {leg.name: leg for leg in res.legs}
+    assert legs["repro on old"].observed == "skipped"
+    assert res.as_expected

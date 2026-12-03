@@ -47,7 +47,9 @@ class Counter:
 def test_mixed_field_is_reported_with_both_lines():
     reps = analyze_source(MIXED)
     assert [(r.cls, r.field, r.lock) for r in reps] == [("Account", "balance", "_lock")]
-    assert reps[0].guarded_line == 11 and {a.line for a in reps[0].unguarded} == {14, 17}
+    # peek()'s bare `return self.balance` (line 14) is one atomic load in Python and is
+    # not reported; the unguarded write in reset() is.
+    assert reps[0].guarded_line == 11 and {a.line for a in reps[0].unguarded} == {17}
     assert "without it" in reps[0].text()
 
 
@@ -266,3 +268,159 @@ class C:
             return dict(self._items)
 """
     assert analyze_source(src) == []
+
+
+CHECK_THEN_ACT = """
+import threading
+
+class Cache:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.value = None
+
+    def set(self, v):
+        with self._lock:
+            self.value = v
+
+    def get_or_load(self, load):
+        if self.value is None:   # unguarded check of a lock-guarded field
+            return load()
+        return self.value
+"""
+
+
+def test_unguarded_read_in_a_condition_is_reported():
+    reps = analyze_source(CHECK_THEN_ACT)
+    assert [(r.field, [a.line for a in r.unguarded]) for r in reps] == [("value", [14])]
+
+
+CALLED_CONTEXT_MANAGER = """
+import contextlib, threading
+
+class Consumer:
+    def __init__(self):
+        self._conn = None
+
+    @contextlib.contextmanager
+    def reconnect_on_error(self):
+        yield
+
+    def drain(self):
+        with self.reconnect_on_error():
+            self._conn = object()
+
+    def start(self):
+        self._conn = object()
+"""
+
+
+def test_a_called_context_manager_is_not_a_lock():
+    assert analyze_source(CALLED_CONTEXT_MANAGER) == []
+
+
+LOCKED_HELPER = """
+import contextlib, threading
+
+class Consumer:
+    def __init__(self):
+        self._lk = threading.Lock()
+        self.subs = set()
+
+    @contextlib.contextmanager
+    def _locked(self):
+        with self._lk:
+            yield
+
+    def add(self, k):
+        with self._locked():
+            self.subs = self.subs | {k}
+
+    def drop(self, k):
+        self.subs = self.subs - {k}
+"""
+
+
+def test_a_lock_named_context_helper_still_counts():
+    reps = analyze_source(LOCKED_HELPER)
+    assert [(r.field, r.lock) for r in reps] == [("subs", "_locked")]
+
+
+COUNTING_SEMAPHORE = """
+import threading
+
+class Conn:
+    def __init__(self, n):
+        self._slots = threading.Semaphore(n)
+        self.events = {}
+
+    def open_stream(self, sid):
+        with self._slots:
+            self.events = {**self.events, sid: []}
+
+    def close_stream(self, sid):
+        self.events = {k: v for k, v in self.events.items() if k != sid}
+"""
+
+
+def test_a_counting_semaphore_excludes_nothing():
+    assert analyze_source(COUNTING_SEMAPHORE) == []
+    binary = COUNTING_SEMAPHORE.replace("Semaphore(n)", "Semaphore(1)")
+    assert [r.field for r in analyze_source(binary)] == ["events"]
+
+
+CALLER_HOLDS_LOCK = """
+import threading
+
+class Pool:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._min = 0
+
+    def getconn(self):
+        with self._lock:
+            return self._take()
+
+    def _take(self):
+        self._min = self._min - 1   # every caller holds self._lock
+
+    def reset(self):
+        with self._lock:
+            self._min = 0
+"""
+
+
+def test_a_private_helper_inherits_the_lock_all_callers_hold():
+    assert analyze_source(CALLER_HOLDS_LOCK) == []
+    leaked = (
+        CALLER_HOLDS_LOCK
+        + """
+    def stats(self):
+        return self._take()
+"""
+    )
+    assert [r.field for r in analyze_source(leaked)] == ["_min"]
+
+
+ASYNC_LOCK = """
+import asyncio
+
+class Registry:
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self.items = {}
+
+    async def add(self, k, v):
+        async with self._lock:
+            self.items = {**self.items, k: v}{AWAIT}
+
+    def reset(self):
+        self.items = {}
+"""
+
+
+def test_an_asyncio_lock_that_never_awaits_guards_nothing_extra():
+    # No await inside the region: the event loop already runs it atomically.
+    assert analyze_source(ASYNC_LOCK.replace("{AWAIT}", "")) == []
+    # With an await inside, reset() can run mid-region: report it.
+    yielding = ASYNC_LOCK.replace("{AWAIT}", "\n            await asyncio.sleep(0)")
+    assert [r.field for r in analyze_source(yielding)] == ["items"]

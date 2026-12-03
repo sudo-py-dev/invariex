@@ -24,7 +24,7 @@ import sys
 from typing import Any, TextIO
 
 from .. import __version__
-from .handlers import TOOLS, dispatch
+from .handlers import dispatch, listed_tools
 from .reload import RESTART_EXIT, IdleWatcher
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -118,7 +118,7 @@ def handle_message(msg: Any, *, metadata_only: bool = False) -> dict[str, Any] |
     if method == "ping":
         return _result(msg_id, {})
     if method == "tools/list":
-        tools = TOOLS
+        tools = listed_tools()
         if metadata_only:
             tools = [
                 {

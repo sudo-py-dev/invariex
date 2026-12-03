@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..agent.base import REPRO_ONLY_BOUND
 from ..models import Job
 
 _PREAMBLE = (
@@ -37,8 +38,14 @@ def to_markdown(job: Job) -> str:
             "",
             f"- **Impact:** {f.impact.value}",
             f"- **Bound:** {f.bound}",
-            f"- **Model vs code:** {_validation_line(f.model_validation)}",
-            f"- **Model revisions:** {f.model_revisions}",
+            *(
+                ["- **Model:** none; the reproduction test is the whole evidence"]
+                if f.bound == REPRO_ONLY_BOUND
+                else [
+                    f"- **Model vs code:** {_validation_line(f.model_validation)}",
+                    f"- **Model revisions:** {f.model_revisions}",
+                ]
+            ),
             f"- **Reproduction:** `{f.repro_test_path}`",
             f"- **Verified by:** `{f.repro_command}` ({f.repro_runs} identical failing runs)"
             if f.repro_command

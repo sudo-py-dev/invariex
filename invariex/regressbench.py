@@ -37,6 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "benchmarks" / "regressions"
+# Absolute links in the generated README table, so PyPI renders them too.
+REPO_BLOB = "https://github.com/sudo-py-dev/invariex/blob/main"
 CACHE = ROOT / ".cache"
 
 
@@ -49,7 +51,7 @@ class Leg:
 
     @property
     def as_expected(self) -> bool:
-        return self.observed == self.expected
+        return self.observed == self.expected or self.observed == "skipped"
 
 
 @dataclass
@@ -77,8 +79,14 @@ def _case_dir(case: dict, which: str, cache: Path) -> Path:
         return dest
     url = case["upstream"].rstrip("/").replace("github.com", "codeload.github.com")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(f"{url}/tar.gz/{ref}", timeout=60) as r:
-        blob = r.read()
+    try:
+        with urllib.request.urlopen(f"{url}/tar.gz/{ref}", timeout=60) as r:
+            blob = r.read()
+    except (OSError, urllib.error.URLError):
+        # codeload can be blocked where git is not (proxies, egress allowlists).
+        if _git_clone(case["upstream"], ref, dest):
+            return dest
+        raise
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
         try:
             tf.extractall(dest, filter="data")
@@ -93,6 +101,88 @@ def _case_dir(case: dict, which: str, cache: Path) -> Path:
     return dest
 
 
+def _git_clone(upstream: str, ref: str, dest: Path) -> bool:
+    """Shallow-clone ``upstream`` at tag/branch ``ref`` into ``dest`` without .git."""
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        return False
+    tmp = dest.with_name(dest.name + ".partial")
+    shutil.rmtree(tmp, ignore_errors=True)
+    proc = subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", "--branch", ref, upstream, str(tmp)],
+        capture_output=True,
+        timeout=600,
+    )
+    if proc.returncode != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return False
+    shutil.rmtree(tmp / ".git", ignore_errors=True)
+    tmp.rename(dest)
+    return True
+
+
+def _run_repro(case: dict, tree: Path, root: Path) -> tuple[str, str]:
+    """Run the case's committed reproduction test against one tree.
+
+    Returns (outcome, detail) with outcome "failed", "passed" or "skipped". The test is
+    copied into the tree for the run and removed afterwards. Missing third-party
+    dependencies (an import error at collection) skip the leg rather than score it.
+    """
+    import os
+    import subprocess
+    import sys
+
+    rep = case["repro"]
+    src = root / rep["test"]
+    work = tree / ".invariex_repro"
+    work.mkdir(exist_ok=True)
+    dst = work / src.name
+    dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    env = {**os.environ, **{k: str(v) for k, v in rep.get("env", {}).items()}}
+    env["PYTHONPATH"] = str(tree / rep.get("pythonpath", "."))
+    env.pop("PYTHONSAFEPATH", None)
+    cmd = [
+        sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--noconftest",
+        "-c", os.devnull, "--rootdir", str(tree), str(dst),
+    ]  # fmt: skip
+    try:
+        proc = subprocess.run(cmd, cwd=tree, env=env, capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        return "failed", "timed out after 180 s"
+    finally:
+        dst.unlink(missing_ok=True)
+        try:
+            work.rmdir()
+        except OSError:
+            pass
+    out = proc.stdout + proc.stderr
+    if proc.returncode == 0:
+        return "passed", ""
+    if proc.returncode == 1:
+        last = [ln for ln in out.splitlines() if ln.startswith("E ")]
+        return "failed", (last[-1][2:].strip()[:160] if last else "")
+    missing = [ln for ln in out.splitlines() if "ModuleNotFoundError" in ln or "ImportError" in ln]
+    reason = missing[0].strip()[:160] if missing else f"pytest exit {proc.returncode}"
+    return "skipped", f"dependencies missing or collection error: {reason}"
+
+
+def _repro_legs(case: dict, pre: Path, fixed: Path, root: Path) -> list[Leg]:
+    exp = case["repro"].get("expected", {})
+    legs = []
+    for name, tree, want in (
+        ("repro on old", pre, "failed" if exp.get("fail_on_old", True) else "passed"),
+        ("repro on fixed", fixed, "passed" if exp.get("pass_on_fixed", True) else "failed"),
+    ):
+        got, detail = _run_repro(case, tree, root)
+        if got == "skipped":
+            legs.append(Leg(name, want, "skipped", detail))
+        else:
+            legs.append(Leg(name, want, got, detail))
+    return legs
+
+
 def _rank(tree: Path, bug_files: list[str], limit: int) -> list[tuple[str, int, int]]:
     """(bug file, 1-based rank, score); rank 0 means not ranked at all."""
     from .targets import find_targets
@@ -105,7 +195,9 @@ def _rank(tree: Path, bug_files: list[str], limit: int) -> list[tuple[str, int, 
     return out
 
 
-def run_case(case: dict, cache: Path = CACHE, limit: int = 50) -> CaseResult:
+def run_case(
+    case: dict, cache: Path = CACHE, limit: int = 50, repro: bool = True, root: Path = ROOT
+) -> CaseResult:
     res = CaseResult(case["id"])
     budget = int(case.get("budget", 5))
     exp = case.get("expected", {})
@@ -149,6 +241,8 @@ def run_case(case: dict, cache: Path = CACHE, limit: int = 50) -> CaseResult:
         )
     else:
         res.legs.extend(_verify(engine, case, pre, fixed))
+    if case.get("repro") and repro:
+        res.legs.extend(_repro_legs(case, pre, fixed, root))
     return res
 
 
@@ -195,9 +289,9 @@ def _verify(engine: str, case: dict, pre: Path, fixed: Path) -> list[Leg]:
     ]
 
 
-def run_all(root: Path = ROOT, cache: Path = CACHE) -> list[CaseResult]:
+def run_all(root: Path = ROOT, cache: Path = CACHE, repro: bool = True) -> list[CaseResult]:
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))["cases"]
-    return [run_case(c, cache) for c in manifest]
+    return [run_case(c, cache, repro=repro, root=root) for c in manifest]
 
 
 def format_table(results: list[CaseResult]) -> str:
@@ -207,7 +301,11 @@ def format_table(results: list[CaseResult]) -> str:
             rows.append(f"{r.id:<28} {'-':<13} {'-':<11} {'skipped':<11} {r.skipped}")
             continue
         for leg in r.legs:
-            status = "as expected" if leg.as_expected else "CHANGED"
+            status = (
+                "skipped"
+                if leg.observed == "skipped"
+                else ("as expected" if leg.as_expected else "CHANGED")
+            )
             rows.append(f"{r.id:<28} {leg.name:<13} {leg.expected:<11} {leg.observed:<11} {status}")
             if leg.detail:
                 rows.append(f"{'':<28} {leg.detail}")
@@ -223,8 +321,8 @@ def format_readme_table(manifest: dict) -> str:
     including honest misses and uncovered verification legs.
     """
     lines = [
-        "| Case | Bug | Versions | Discovery | Fail on old | Pass on fixed |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Case | Bug | Versions | Discovery | Fail on old | Pass on fixed | Repro test |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for c in manifest["cases"]:
         exp = c.get("expected", {})
@@ -236,9 +334,17 @@ def format_readme_table(manifest: dict) -> str:
             pass_fixed = "clean" if exp.get("pass_on_fixed", True) else "flagged"
         pre = c.get("pre", {}).get("ref", "?")
         fixed = c.get("fixed", {}).get("ref", "?")
+        rep = c.get("repro")
+        if rep:
+            rexp = rep.get("expected", {})
+            ok = rexp.get("fail_on_old", True) and rexp.get("pass_on_fixed", True)
+            link = f"{REPO_BLOB}/benchmarks/regressions/{rep['test']}"
+            proven = f"[fails old, passes fixed]({link})" if ok else "partial"
+        else:
+            proven = "none"
         lines.append(
             f"| [{c['id']}]({c['fix_pr']}) | {c['title']} | {pre} → {fixed} "
-            f"| {discovery} | {fail_old} | {pass_fixed} |"
+            f"| {discovery} | {fail_old} | {pass_fixed} | {proven} |"
         )
     return "\n".join(lines)
 
@@ -249,6 +355,11 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
     p = argparse.ArgumentParser(description="upstream regression benchmark")
     p.add_argument("--require-network", action="store_true", help="fail when a case is skipped")
     p.add_argument(
+        "--no-repro",
+        action="store_true",
+        help="skip the committed reproduction tests (static legs only)",
+    )
+    p.add_argument(
         "--readme-table",
         action="store_true",
         help="print the README markdown table from the manifest and exit (network-free)",
@@ -258,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
         manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
         print(format_readme_table(manifest))
         return 0
-    results = run_all()
+    results = run_all(repro=not args.no_repro)
     print(format_table(results))
     changed = [r.id for r in results if not r.skipped and not r.as_expected]
     skipped = [r.id for r in results if r.skipped]

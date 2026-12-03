@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Sync
-        run: uv sync
+        run: uv sync --group bench
       - name: Cache fetched upstream trees
         uses: actions/cache@v4
         with:

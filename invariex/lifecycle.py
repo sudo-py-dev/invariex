@@ -141,26 +141,17 @@ def extract(text: str, rel: str = "") -> Facts:
                     )
                     break
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            calls = [n for n in ast.walk(node) if isinstance(n, ast.Call)]
-            pops = [
-                n
-                for n in calls
-                if isinstance(n.func, ast.Attribute) and n.func.attr in ("popitem", "pop")
-            ]
-            closes = [
-                n
-                for n in calls
-                if isinstance(n.func, ast.Attribute) and n.func.attr in DISPOSE_METHODS
-            ]
-            if pops and closes:
-                recv = pops[0].func.value
+            site = _capacity_eviction(node)
+            if site is not None:
+                pop, close = site
+                recv = pop.func.value  # type: ignore[attr-defined]
                 names = recv.attr if isinstance(recv, ast.Attribute) else getattr(recv, "id", "")
                 facts.disposals.append(
                     Disposal(
-                        pops[0].lineno,
+                        pop.lineno,
                         "evict-loop",
                         "evicts from a container and disposes the value at line "
-                        f"{closes[0].lineno}: " + lines[pops[0].lineno - 1].strip()[:120],
+                        f"{close.lineno}: " + lines[pop.lineno - 1].strip()[:120],
                         _stems(names),
                         names,
                     )
@@ -211,3 +202,68 @@ def link(facts_by_path: dict[str, Facts]) -> dict[str, list[tuple[str, Disposal,
                 else:
                     entries.append((a_path, d, [name]))
     return links
+
+
+def _container_key(node: ast.AST) -> str:
+    return ast.dump(node)
+
+
+def _as_pop(node: ast.AST) -> ast.Call | None:
+    """``c.pop(k)`` / ``c.popitem()``, also through ``[1]`` (the value of a popped item)."""
+    if isinstance(node, ast.Subscript):
+        node = node.value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("popitem", "pop")
+    ):
+        return node
+    return None
+
+
+def _capacity_eviction(fn: ast.AST) -> tuple[ast.Call, ast.Call] | None:
+    """(pop, close) when ``fn`` evicts for capacity and disposes what it evicted.
+
+    Eviction, not teardown or hand-out: the value popped from a container is the one
+    closed (``c.pop(k).close()`` or ``v = c.pop(k)`` ... ``v.close()``), and the pop is
+    driven by size: ``popitem(last=False)`` on an ordered/LRU container, or a ``len(c)``
+    comparison in the same function. Deleting a named entry (``delete_queue``), draining
+    everything on shutdown (``while d: d.popitem()[1].close()``) and taking a free
+    connection off a list (``pool.pop()``) are not eviction.
+    """
+    calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+    sized: set[str] = set()
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Compare):
+            for side in (n.left, *n.comparators):
+                if (
+                    isinstance(side, ast.Call)
+                    and isinstance(side.func, ast.Name)
+                    and side.func.id == "len"
+                    and side.args
+                ):
+                    sized.add(_container_key(side.args[0]))
+    popped_names: dict[str, ast.Call] = {}
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Assign) and (c := _as_pop(n.value)) is not None:
+            for t in n.targets:
+                for name in _target_names(t):
+                    popped_names[name] = c
+    for close in calls:
+        f = close.func
+        if not (isinstance(f, ast.Attribute) and f.attr in DISPOSE_METHODS):
+            continue
+        obj = f.value
+        pop = _as_pop(obj)
+        if pop is None and isinstance(obj, ast.Name) and obj.id in popped_names:
+            pop = popped_names[obj.id]
+        if pop is None:
+            continue
+        container = pop.func.value  # type: ignore[attr-defined]
+        lru_pop = pop.func.attr == "popitem" and any(  # type: ignore[attr-defined]
+            k.arg == "last" and isinstance(k.value, ast.Constant) and k.value.value is False
+            for k in pop.keywords
+        )
+        if lru_pop or _container_key(container) in sized:
+            return pop, close
+    return None
