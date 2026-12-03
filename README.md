@@ -79,6 +79,31 @@ uv run invariex check toctou  # bounded-check a built-in example (no API key)
 You'll see a concrete counterexample schedule, the exact interleaving that
 breaks the invariant.
 
+## Optional dependencies
+
+Only `libsql` is a hard dependency. Everything below is optional. When one is
+missing, invariex says so (a "not installed", "SKIPPED" or "UNAVAILABLE" result)
+or falls back to something else. It never reports a pass because a tool was absent.
+
+| Optional tool | Used for | Without it |
+| --- | --- | --- |
+| Lean (`lake` or `lean`) | `lean_build` | Returns `SKIPPED` with `skipped=true`, `reason`, `fallback`. Nothing else uses Lean: `run_check` is a pure-Python checker, so verdicts are the same. |
+| `z3` | `run_z3` | Reports Z3 not installed. Use `run_check`. |
+| `tlc`, or `java` plus the `TLA2TOOLS_JAR` env var | `run_tlc` | Reports TLC not installed. Use `run_check`. |
+| `anthropic` (`uv sync --extra llm`) | The LLM agent for `scan` | The offline agent checks the `--spec` you give it. |
+| `semgrep` | Variant search | Falls back to a regex search and says so. |
+| Stress toolchain: `go`, `cc`, `c++`, `cargo`, `python3` for Go, C, C++, Rust, Python | `run_stress` | Returns `UNAVAILABLE`: nothing ran, infer nothing. |
+| The test runner named in a reproduction command (`pytest`, `cargo`, ...) | `run_test`, reproduction re-runs | Reports the runner is not installed; no finding is confirmed. |
+| `git` | Verifying a fix patch | The fix stays `unverified`. |
+
+**Not ignorable for running real code: a sandbox backend.** Reproductions, tests,
+stress runs and agent-written models execute the repo's code, so invariex needs
+`bwrap` (bubblewrap) or `podman`/`docker` (with `INVARIEX_SANDBOX_IMAGE` set). Without one it
+refuses to run that code and tells you how to fix it. On a repo you trust you can opt out
+of isolation with `--allow-unsandboxed` or `INVARIEX_ALLOW_UNSANDBOXED=1`: there is then
+no network or filesystem isolation. Built-in specs (`invariex check toctou`) run in-process
+and need no sandbox.
+
 ## 👤 For users
 
 ```bash
