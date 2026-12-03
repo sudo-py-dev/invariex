@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import sys
 from dataclasses import dataclass, field
 
 LANGUAGES = ("go", "c", "cpp", "rust", "python")
@@ -120,8 +121,11 @@ def build_plan(
         parts = parts[1:]
     if not parts:
         raise ValueError("python command is empty")
-    sh = " ".join(["python3", "-c", shlex.quote(PY_BOOT), *(shlex.quote(p) for p in parts)])
-    plain = " ".join(["python3", *(shlex.quote(p) for p in parts)])
+    # The interpreter invariex runs on: bare `python` may not exist and `python3` may
+    # point outside the project's venv.
+    py = shlex.quote(sys.executable)
+    sh = " ".join([py, "-c", shlex.quote(PY_BOOT), *(shlex.quote(p) for p in parts)])
+    plain = " ".join([py, *(shlex.quote(p) for p in parts)])
     return Plan(
         "python", runs, sh, {}, False, "switch interval 1us + random yields", baseline=plain
     )

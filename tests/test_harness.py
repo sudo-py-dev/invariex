@@ -48,7 +48,7 @@ def test_unfinished_python_scaffold_is_rejected_by_the_gate(tmp_path):
     sc = render("python", "dc", TRACE)
     (tmp_path / "tests").mkdir()
     (tmp_path / sc.path).write_text(sc.source)
-    cmd = sc.command.replace("python ", f"{sys.executable} ", 1)
+    cmd = sc.command  # already names the current interpreter, not bare "python"
     v = verify_repro(str(tmp_path), cmd, runs=1)
     assert not v.ok and "placeholder" in v.reason
 
