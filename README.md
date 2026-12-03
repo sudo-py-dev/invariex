@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/invariex/"><img src="https://img.shields.io/pypi/v/invariex.svg" alt="PyPI"></a>
+  <a href="https://pypi.org/project/invariex/"><img src="https://img.shields.io/pypi/v/invariex.svg?cacheSeconds=3600" alt="PyPI"></a>
   <a href="https://github.com/sudo-py-dev/invariex/actions/workflows/ci.yml"><img src="https://github.com/sudo-py-dev/invariex/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/sudo-py-dev/invariex/actions/workflows/bench.yml"><img src="https://github.com/sudo-py-dev/invariex/actions/workflows/bench.yml/badge.svg" alt="Upstream regression benchmark"></a>
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0">
