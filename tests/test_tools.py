@@ -88,6 +88,16 @@ def test_lean_build_without_toolchain_degrades(tmp_path):
         assert "not installed" in res.content
 
 
+def test_lean_build_reports_skipped_when_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr("invariex.tools.lean.lean_available", lambda: False)
+    res = LeanBuild(str(tmp_path)).run()
+    assert res.ok is False
+    assert res.content.startswith("SKIPPED:")
+    assert res.data["skipped"] is True
+    assert res.data["reason"] == "lean not installed"
+    assert res.data["fallback"] == "python checker"
+
+
 def test_run_test_missing_runner(tmp_path):
     res = RunTest(str(tmp_path)).run(command="definitely-not-a-real-binary-xyz --go")
     assert res.ok is False

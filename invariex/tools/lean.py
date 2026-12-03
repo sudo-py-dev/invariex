@@ -68,9 +68,15 @@ class LeanBuild(Tool):
         if not lean_available():
             return ToolResult(
                 False,
-                "Lean toolchain not installed (`lake`/`lean` not found). "
-                "Model will be checked via the Python interleaving checker instead.",
-                {"lean_available": False},
+                "SKIPPED: Lean toolchain not installed (`lake`/`lean` not found). "
+                "Nothing was built. Model will be checked via the Python interleaving "
+                "checker instead (run_check).",
+                {
+                    "lean_available": False,
+                    "skipped": True,
+                    "reason": "lean not installed",
+                    "fallback": "python checker",
+                },
             )
         try:
             d = _resolve(self.workdir, project_dir)
