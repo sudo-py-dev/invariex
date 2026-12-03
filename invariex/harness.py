@@ -17,12 +17,18 @@ marker, so an unfinished scaffold can never count as a reproduction.
 from __future__ import annotations
 
 import re
+import shlex
+import sys
 from dataclasses import dataclass
 from typing import Any
 
 PLACEHOLDER_MARKER = "INVARIEX_SCAFFOLD_TODO"
 
 SUPPORTED = ("python", "javascript", "go", "rust-shuttle", "rust-loom")
+
+# Repro commands run the interpreter invariex itself runs on: bare `python` is not
+# guaranteed to exist (many Linux boxes ship only python3).
+PY = shlex.quote(sys.executable)
 _ALIASES = {
     "js": "javascript",
     "node": "javascript",
@@ -151,7 +157,7 @@ def test_{ident}():
     return Scaffold(
         "python",
         f"tests/test_repro_{ident}.py",
-        f"python -m pytest -x -q tests/test_repro_{ident}.py",
+        f"{PY} -m pytest -x -q tests/test_repro_{ident}.py",
         src,
         "Steps run strictly in schedule order. Hold each step's lock/IO inside its own function.",
     )

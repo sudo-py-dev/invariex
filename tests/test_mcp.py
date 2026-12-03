@@ -1,5 +1,6 @@
 import io
 import json
+import sys
 
 import pytest
 
@@ -292,7 +293,7 @@ def test_session_repro_is_rerun_by_server(tmp_path, monkeypatch):
         },
     )
     assert w["isError"] is False, w
-    cmd = "python -m pytest -q test_race.py"
+    cmd = f"{sys.executable} -m pytest -q test_race.py"
     r = dispatch("invariex_run_test", {"session": sid, "command": cmd})
     assert r["isError"] is False or "failed" in r["content"][0]["text"].lower()
     fin = dispatch("invariex_session_finish", {"session": sid})

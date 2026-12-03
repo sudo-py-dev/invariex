@@ -20,6 +20,8 @@ they run.
 from __future__ import annotations
 
 import json
+import shlex
+import sys
 from typing import Any
 
 from .harness import Scaffold, _ident
@@ -73,7 +75,8 @@ def render_replay(replay: dict[str, Any], name: str) -> Scaffold:
     kind = replay.get("kind")
     ident = _ident(name)
     path = f"tests/test_replay_{ident}.py"
-    cmd = f"python -m pytest {path} -x -q"
+    # Bare `python` is not guaranteed to exist; use the interpreter invariex runs on.
+    cmd = f"{shlex.quote(sys.executable)} -m pytest {path} -x -q"
     if kind == "simulation":
         src, note = (
             _sim(replay),
