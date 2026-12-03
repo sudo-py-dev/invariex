@@ -192,7 +192,7 @@ def _verify(engine: str, case: dict, pre: Path, fixed: Path) -> list[Leg]:
 
 
 def run_all(root: Path = ROOT, cache: Path = CACHE) -> list[CaseResult]:
-    manifest = json.loads((root / "manifest.json").read_text())["cases"]
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))["cases"]
     return [run_case(c, cache) for c in manifest]
 
 
@@ -251,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover
     )
     args = p.parse_args(argv)
     if args.readme_table:
-        manifest = json.loads((ROOT / "manifest.json").read_text())
+        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
         print(format_readme_table(manifest))
         return 0
     results = run_all()
