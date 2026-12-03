@@ -116,7 +116,9 @@ def test_uncovered_engine_is_an_honest_zero(tmp_path):
 
 def test_real_manifest_is_valid_json_with_required_keys():
     manifest = json.loads(
-        (Path(__file__).parent.parent / "benchmarks" / "regressions" / "manifest.json").read_text()
+        (Path(__file__).parent.parent / "benchmarks" / "regressions" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     for case in manifest["cases"]:
         for key in ("id", "pre", "fixed", "bug_files", "expected", "provenance"):
@@ -127,8 +129,10 @@ def test_real_manifest_is_valid_json_with_required_keys():
 def test_readme_table_matches_manifest():
     """The published benchmark table is generated from the manifest: no drift."""
     repo = Path(__file__).parent.parent
-    manifest = json.loads((repo / "benchmarks" / "regressions" / "manifest.json").read_text())
-    readme = (repo / "README.md").read_text()
+    manifest = json.loads(
+        (repo / "benchmarks" / "regressions" / "manifest.json").read_text(encoding="utf-8")
+    )
+    readme = (repo / "README.md").read_text(encoding="utf-8")
     start = "<!-- regressbench:table:start -->"
     end = "<!-- regressbench:table:end -->"
     block = readme.split(start)[1].split(end)[0].strip()
