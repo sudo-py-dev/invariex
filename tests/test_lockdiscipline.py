@@ -116,3 +116,153 @@ def test_guardedby_and_clang_annotations_are_stated_intent(tmp_path):
     assert java.intents[0].kind == "guarded-by" and "lock" in java.intents[0].text
     cc = by_path["q.cc"]
     assert [h.kind for h in cc.intents[:2]] == ["guarded-by", "guarded-by"]
+
+
+def test_dict_item_mutation_race_is_reported():
+    src = """
+import threading
+
+class SessionCache:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._sessions = {}
+
+    def put(self, sid, s):
+        with self._lock:
+            self._sessions[sid] = s
+
+    def clear_expired(self, now):
+        for sid, s in list(self._sessions.items()):
+            if s.expires < now:
+                del self._sessions[sid]
+"""
+    reps = analyze_source(src)
+    assert [(r.cls, r.field) for r in reps] == [("SessionCache", "_sessions")]
+    assert any(a.write for a in reps[0].unguarded)
+
+
+def test_mutating_method_calls_count_as_writes():
+    src = """
+import threading
+
+class Q:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._items = []
+
+    def push(self, x):
+        with self._lock:
+            self._items.append(x)
+
+    def drain(self):
+        self._items.clear()
+"""
+    reps = analyze_source(src)
+    assert [(r.cls, r.field) for r in reps] == [("Q", "_items")]
+
+
+def test_two_different_locks_are_reported():
+    src = """
+import threading
+
+class Router:
+    def __init__(self):
+        self._read_lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._generation = 0
+
+    def bump_readers(self):
+        with self._read_lock:
+            self._generation += 1
+
+    def rebalance(self):
+        with self._write_lock:
+            self._generation += 1
+"""
+    (rep,) = analyze_source(src)
+    assert rep.field == "_generation"
+    assert rep.different is not None
+    assert "different locks" in rep.text()
+
+
+def test_extra_shared_lock_stays_clean():
+    src = """
+import threading
+
+class C:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._busy_lock = threading.Lock()
+        self.n = 0
+
+    def a(self):
+        with self._lock:
+            self.n += 1
+
+    def b(self):
+        with self._lock:
+            with self._busy_lock:
+                self.n += 1
+"""
+    assert analyze_source(src) == []
+
+
+def test_simple_lock_alias_is_followed():
+    src = """
+import threading
+
+class C:
+    def __init__(self, lock):
+        self.cache_lock = lock
+        self.hits = 0
+
+    def __call__(self):
+        lock = self.cache_lock
+        with lock:
+            self.hits += 1
+
+    def clear(self):
+        with self.cache_lock:
+            self.hits = 0
+"""
+    assert analyze_source(src) == []
+
+
+def test_reference_read_of_never_rebound_collection_is_clean():
+    src = """
+import threading
+
+class C:
+    def __init__(self, lock):
+        self.cache_lock = lock
+        self._data = {}
+
+    def get(self, k):
+        data = self._data
+        with self.cache_lock:
+            return data.get(k)
+
+    def put(self, k, v):
+        with self.cache_lock:
+            self._data[k] = v
+"""
+    assert analyze_source(src) == []
+
+
+def test_non_lock_context_manager_is_not_a_guard():
+    # the cachetools _Timer pattern: `with self.timer:` freezes time, it is
+    # not mutual exclusion, so it must not mark accesses as guarded
+    src = """
+class C:
+    def __init__(self, timer):
+        self.timer = timer
+        self._items = {}
+
+    def put(self, k, v):
+        self._items[k] = v
+
+    def snapshot(self):
+        with self.timer as t:
+            return dict(self._items)
+"""
+    assert analyze_source(src) == []
