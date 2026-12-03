@@ -79,6 +79,22 @@
       "engine": "checker",
       "description": "A crash after the ack and before fsync loses an acknowledged write.",
       "provenance": "written from the description of the bug class; not code from the benchmark"
+    },
+    {
+      "id": "py_dict_mutation_race",
+      "benchmark": "independent audit (Dec 2026)",
+      "source_ref": "pattern: dict mutated under a lock in one method, swept without it in another",
+      "engine": "lockdiscipline",
+      "description": "In-place dict writes are writes; the sweeper forgot the lock.",
+      "provenance": "written from an independent audit case, not code from a benchmark"
+    },
+    {
+      "id": "py_two_locks_race",
+      "benchmark": "independent audit (Dec 2026)",
+      "source_ref": "pattern: one field guarded by two different locks",
+      "engine": "lockdiscipline",
+      "description": "Guarded by the read lock here, the write lock there.",
+      "provenance": "written from an independent audit case, not code from a benchmark"
     }
   ]
 }
