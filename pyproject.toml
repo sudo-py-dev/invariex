@@ -29,6 +29,8 @@ invariex-mcp = "invariex.mcp.server:main"
 
 [project.urls]
 Homepage = "https://github.com/sudo-py-dev/invariex"
+Repository = "https://github.com/sudo-py-dev/invariex"
+Issues = "https://github.com/sudo-py-dev/invariex/issues"
 
 [dependency-groups]
 dev = [
