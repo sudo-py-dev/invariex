@@ -76,3 +76,34 @@ def test_cli_targets(tmp_path, capsys):
 
 def test_empty_repo(tmp_path):
     assert format_targets(find_targets(str(tmp_path))) == "(no concurrency-relevant code found)"
+
+
+TWO_LOCKS = """\
+import threading
+
+
+class ShardRouter:
+    def __init__(self):
+        self._read_lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._routes = {}
+
+    def add_route(self, key, shard):
+        with self._read_lock:
+            self._routes[key] = shard
+
+    def rebalance(self, key, shard):
+        with self._write_lock:
+            self._routes[key] = shard
+"""
+
+
+def test_two_locks_report_has_no_unguarded_access(tmp_path):
+    # A field guarded by two different locks yields a report with no unguarded
+    # access; ranking used to crash indexing it (IndexError).
+    (tmp_path / "router.py").write_text(TWO_LOCKS)
+    (t,) = find_targets(str(tmp_path))
+    assert t.signals["lock-discipline"] == 1
+    hit = next(h for h in t.hits if h.kind == "lock-discipline")
+    assert hit.line == 16  # the write under _write_lock
+    assert "different locks" in hit.text

@@ -185,7 +185,14 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
     guarded_intents: list[Hit] = []
     disc = analyze_source(text) if path.suffix.lower() == ".py" and not is_doc else []
     for r in disc:
-        h = Hit(r.unguarded[0].line, "lock-discipline", r.text())
+        # A two-locks report has no unguarded access: point at the other lock's site.
+        if r.unguarded:
+            line = r.unguarded[0].line
+        elif r.different:
+            line = r.different[1]
+        else:
+            line = r.guarded_line
+        h = Hit(line, "lock-discipline", r.text())
         scored.append((10, h))
     if disc:
         t.signals["lock-discipline"] = len(disc)
