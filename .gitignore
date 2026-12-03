@@ -17,3 +17,6 @@ env/
 
 # OS
 .DS_Store
+
+# fetched upstream trees for the regression benchmark
+benchmarks/regressions/.cache/

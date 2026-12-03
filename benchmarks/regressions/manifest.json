@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "id": "urllib3_pool_eviction",
+      "title": "Pool eviction closed connections while requests were in progress",
+      "upstream": "https://github.com/urllib3/urllib3",
+      "fix_pr": "https://github.com/urllib3/urllib3/pull/2954",
+      "pre": { "ref": "1.26.15" },
+      "fixed": { "ref": "1.26.16" },
+      "bug_files": ["src/urllib3/poolmanager.py", "src/urllib3/connectionpool.py"],
+      "budget": 5,
+      "verification": {
+        "engine": null,
+        "status": "uncovered",
+        "note": "cross-file resource lifecycle: a container in poolmanager.py disposes pools whose connections are in use by code in connectionpool.py; no current engine models eviction versus in-flight use"
+      },
+      "expected": { "selected_in_budget": false, "verification": "uncovered" },
+      "provenance": "pinned upstream tags 1.26.15 and 1.26.16; fix diff reviewed; expected discovery outcome first measured independently (Codex run, Dec 2026: connectionpool.py rank 6, poolmanager.py rank 8, identical scores across the fix)"
+    }
+  ]
+}
