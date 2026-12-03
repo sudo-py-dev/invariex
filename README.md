@@ -224,7 +224,7 @@ provenance live in
 | [urllib3_pool_eviction](https://github.com/urllib3/urllib3/pull/2954) | Pool eviction closed connections while requests were in progress | 1.26.15 → 1.26.16 | selected | flagged | clean |
 | [aiohttp_fileresponse_toctou](https://github.com/aio-libs/aiohttp/pull/10113) | FileResponse raced a replaced file: stat and send spanned an executor boundary | v3.11.9 → v3.11.10 | missed | uncovered | uncovered |
 | [aiohttp_keepalive_race](https://github.com/aio-libs/aiohttp/pull/9140) | Keepalive timeout closed a connection while the next request was arriving | v3.10.5 → v3.10.6 | missed | uncovered | uncovered |
-| [redis_token_manager_startup](https://github.com/redis/redis-py/pull/3897) | Credential token renewal raced the event loop starting in its thread | v7.1.1 → v7.2.0 | missed | uncovered | uncovered |
+| [redis_token_manager_startup](https://github.com/redis/redis-py/pull/3897) | Credential token renewal raced the event loop starting in its thread | v7.1.1 → v7.2.0 | selected | uncovered | uncovered |
 <!-- regressbench:table:end -->
 
 ## 🛠 For developers
