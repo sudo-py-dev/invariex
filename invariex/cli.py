@@ -25,7 +25,7 @@ def _settings(args: argparse.Namespace) -> Settings:
     base = Settings.from_env()
     db = base.db
     if getattr(args, "db", None):
-        # An explicit --db path forces local mode (overrides Turso env vars).
+        # An explicit --db directory overrides INVARIEX_DB_PATH.
         db = DbConfig(path=args.db)
     sandbox = base.sandbox
     if getattr(args, "allow_unsandboxed", False):
@@ -55,7 +55,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         )
         return 2
     orch = Orchestrator(settings=settings)
-    print(f"db: {settings.db.describe}")
+    print(f"state: {settings.db.describe}")
     job = orch.create_job(
         repo_path=args.repo,
         hint=args.hint or "",
@@ -247,7 +247,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="invariex", description="invariex: neurosymbolic bug hunter")
     p.add_argument("--version", action="version", version=f"invariex {__version__}")
-    p.add_argument("--db", help="local libSQL path (overrides Turso env vars)")
+    p.add_argument("--db", help="directory for job files (overrides INVARIEX_DB_PATH)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("scan", help="scan a repo for concurrency/distributed bugs")

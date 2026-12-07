@@ -29,9 +29,7 @@ classifiers = [
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Testing",
 ]
-dependencies = [
-    "libsql>=0.1.11",   # Turso / libSQL: local file, remote, or embedded replica
-]
+dependencies = []
 
 [project.optional-dependencies]
 llm = ["anthropic>=0.40"]
