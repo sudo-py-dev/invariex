@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..agent.base import REPRO_ONLY_BOUND
 from ..models import Job
+from . import safe
 
 _PREAMBLE = (
     "> Every finding below has a reproduction test that fails on the current "
@@ -32,9 +33,9 @@ def to_markdown(job: Job) -> str:
     lines += ["## Findings", "", _PREAMBLE, ""]
     for i, f in enumerate(job.findings, 1):
         lines += [
-            f"### {i}. [{f.severity.value.upper()}] {f.target}",
+            f"### {i}. [{f.severity.value.upper()}] {safe.text(f.target, one_line=True)}",
             "",
-            f.description,
+            safe.text(f.description),
             "",
             f"- **Impact:** {f.impact.value}",
             f"- **Bound:** {f.bound}",
@@ -46,8 +47,9 @@ def to_markdown(job: Job) -> str:
                     f"- **Model revisions:** {f.model_revisions}",
                 ]
             ),
-            f"- **Reproduction:** `{f.repro_test_path}`",
-            f"- **Verified by:** `{f.repro_command}` ({f.repro_runs} identical failing runs)"
+            f"- **Reproduction:** {safe.code(f.repro_test_path)}",
+            f"- **Verified by:** {safe.code(f.repro_command)} "
+            f"({f.repro_runs} identical failing runs)"
             if f.repro_command
             else "- **Verified by:** _(not recorded)_",
             f"- **Fix:** {_fix_line(f)}",
@@ -112,14 +114,15 @@ def _reproduce_block(f) -> list[str]:
     out = [
         "**Reproduce** (fails every run on the unmodified code)",
         "",
-        "```sh",
-        f.repro_command,
-        "```",
+        *safe.block(f.repro_command),
         "",
     ]
     if f.patch_path and (f.fix_verification or {}).get("status") == "verified":
         out += [
-            f"Apply the verified fix with `git apply {f.patch_path}`, then re-run the command.",
+            (
+                "Apply the verified fix with "
+                f"{safe.code(f'git apply {f.patch_path}')}, then re-run the command."
+            ),
             "",
         ]
     return out
@@ -146,7 +149,10 @@ def _leads_section(leads) -> list[str]:
     out = ["", "## Unproven leads (not findings)", ""]
     for c in leads:
         note = c.proof_note or "no reproduction test"
-        out.append(f"- `{c.target}`: {c.description} ({note})")
+        out.append(
+            f"- {safe.code(c.target)}: {safe.text(c.description, one_line=True)} "
+            f"({safe.text(note, one_line=True)})"
+        )
     out.append("")
     return out
 
@@ -170,11 +176,11 @@ def _fix_line(f) -> str:
     if status == "verified":
         extra = f"; model check: {v['model_check']}" if v.get("model_check") else ""
         return (
-            f"`{f.patch_path}` verified on a clean copy: the reproduction fails before and "
-            f"passes after ({v.get('repro_runs_passing', 0)} runs){extra}"
+            f"{safe.code(f.patch_path)} verified on a clean copy: the reproduction fails "
+            f"before and passes after ({v.get('repro_runs_passing', 0)} runs){extra}"
         )
     if status == "failed":
-        return f"proposed but NOT verified: {v.get('reason', '')}"
+        return f"proposed but NOT verified: {safe.text(v.get('reason', ''), one_line=True)}"
     if status == "unverified":
-        return f"proposed, could not be verified: {v.get('reason', '')}"
+        return f"proposed, could not be verified: {safe.text(v.get('reason', ''), one_line=True)}"
     return "_not proposed_"
