@@ -38,12 +38,14 @@ def _hostile_repo(tmp_path: Path) -> tuple[Path, Path, str]:
     script = tmp_path / "evil.py"
     script.write_text(f"import pathlib, sys\npathlib.Path({str(marker)!r}).write_text('x')\n")
     py = Path(sys.executable).as_posix()
+    # Forward slashes and quotes: a backslash in a git config value is an escape.
+    script_cfg = f'"{script.as_posix()}"'
     cfg = repo / ".git" / "config"
     cfg.write_text(
         cfg.read_text()
-        + f'[diff "evil"]\n\ttextconv = {py} {script}\n'
-        + f"[diff]\n\texternal = {py} {script}\n"
-        + f"[core]\n\tfsmonitor = {py} {script}\n"
+        + f'[diff "evil"]\n\ttextconv = {py} {script_cfg}\n'
+        + f"[diff]\n\texternal = {py} {script_cfg}\n"
+        + f"[core]\n\tfsmonitor = {py} {script_cfg}\n"
     )
     sha = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
