@@ -124,7 +124,7 @@ Update the way you installed it:
 `invariex-mcp` resolves to, so after upgrading, the client picks up the new version
 the next time it starts the server. Nothing to re-register. Two notes for `uvx`
 setups: `uvx` caches, so refresh with `uvx --refresh --from invariex invariex-mcp`
-or pin an exact version (`uvx --from invariex==0.1.0 invariex-mcp`) when you want
+or pin an exact version (`uvx --from invariex==0.2.0 invariex-mcp`) when you want
 the update to be a deliberate step.
 
 **Predictable releases.** Every release is a git tag, a PyPI version and an entry

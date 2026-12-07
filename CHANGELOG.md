@@ -5,6 +5,11 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
+Breaking while pre-1.0: job state moved out of the repo and off libSQL, and the `libsql`
+dependency and its settings are gone (see Changed). Everything else is additive or a fix.
+
 ### Changed
 - Nothing is written into the scanned repo any more. Job files, leads, traces and reports
   go to a per-user data folder (`INVARIEX_HOME`, else `$XDG_STATE_HOME/invariex` or
