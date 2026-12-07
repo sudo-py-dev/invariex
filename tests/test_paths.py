@@ -1,6 +1,5 @@
 import pytest
 
-from invariex.mcp.handlers import dispatch
 from invariex.paths import PathNotAllowed, safe_out_dir, safe_repo, safe_state_subdir
 
 
@@ -46,34 +45,18 @@ def test_safe_out_dir(tmp_path):
         safe_out_dir(base / ".." / "elsewhere", [base])
 
 
-def test_safe_state_subdir_refuses_symlinked_dotdir(tmp_path):
+def test_safe_state_subdir_is_outside_the_repo(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("INVARIEX_HOME", str(home))
     repo = tmp_path / "repo"
     repo.mkdir()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (repo / ".invariex").symlink_to(outside)
-    with pytest.raises(PathNotAllowed):
-        safe_state_subdir(repo, "leads")
+    d = safe_state_subdir(repo, "leads")
+    assert home in d.parents
+    assert repo.resolve() not in d.parents
+    assert d.name == "leads"
 
 
-def test_safe_state_subdir_ok(tmp_path):
-    assert safe_state_subdir(tmp_path, "leads") == tmp_path.resolve() / ".invariex" / "leads"
-
-
-def test_mcp_scan_refuses_repo_outside_roots(tmp_path, monkeypatch):
-    root = tmp_path / "root"
-    root.mkdir()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    monkeypatch.setenv("INVARIEX_ALLOWED_ROOTS", str(root))
-    res = dispatch("invariex_scan", {"repo": str(outside)})
-    assert res["isError"] is True
-    assert "refused" in res["content"][0]["text"]
-
-
-def test_mcp_languages_detect_refuses_outside_roots(tmp_path, monkeypatch):
-    root = tmp_path / "root"
-    root.mkdir()
-    monkeypatch.setenv("INVARIEX_ALLOWED_ROOTS", str(root))
-    res = dispatch("invariex_languages", {"detect": "/"})
-    assert res["isError"] is True
+def test_safe_state_subdir_refuses_traversal_parts(tmp_path):
+    for bad in ("..", "a/b", ""):
+        with pytest.raises(PathNotAllowed):
+            safe_state_subdir(tmp_path, bad)

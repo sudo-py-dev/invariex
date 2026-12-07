@@ -152,7 +152,6 @@ def test_standard_session_still_reports_engine_calls():
 
 def _session_env(tmp_path, monkeypatch):
     monkeypatch.setenv("INVARIEX_ALLOWED_ROOTS", str(tmp_path))
-    monkeypatch.setenv("INVARIEX_DB_PATH", str(tmp_path / "jobs"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     repo = tmp_path / "repo"
     repo.mkdir()

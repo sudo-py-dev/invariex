@@ -10,7 +10,7 @@ Job state is one JSON file per job in a directory (see ``invariex.store``).
 
 Environment variables
 ----------------------
-``INVARIEX_DB_PATH``            directory for job files (default ``.invariex/jobs``)
+``INVARIEX_HOME``               per-user data folder (see ``invariex.home``)
 ``ANTHROPIC_API_KEY``     CLI/autonomous scan only: enables the API-driven agent (else
                           the dry-run agent). Not needed over MCP, where the client drives.
 ``INVARIEX_MODEL``              default LLM model id
@@ -31,10 +31,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from .home import data_home
 from .sandbox import SandboxPolicy
 
 DEFAULT_MODEL = "claude-opus-5-5"
-DEFAULT_DB_PATH = ".invariex/jobs"
 
 
 def _truthy(value: str | None) -> bool:
@@ -45,7 +45,7 @@ def _truthy(value: str | None) -> bool:
 class DbConfig:
     """Where job state lives: a directory of ``<job_id>.json`` files."""
 
-    path: str = DEFAULT_DB_PATH
+    path: str = field(default_factory=lambda: str(data_home() / "jobs"))
 
     @property
     def describe(self) -> str:
@@ -54,7 +54,7 @@ class DbConfig:
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> DbConfig:
         env = dict(os.environ if env is None else env)
-        return cls(path=env.get("INVARIEX_DB_PATH", DEFAULT_DB_PATH))
+        return cls(path=str(data_home(env) / "jobs"))
 
 
 @dataclass(frozen=True)

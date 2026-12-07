@@ -137,11 +137,11 @@ def test_list_skips_corrupt_and_foreign_files(store):
     assert ids == [good.id]
 
 
-def test_old_sqlite_file_gives_a_pointer_not_a_crash(tmp_path):
-    old = tmp_path / "state.db"
-    old.write_bytes(b"SQLite format 3\x00")
+def test_a_file_where_the_directory_should_be_is_a_clear_error(tmp_path):
+    f = tmp_path / "jobs"
+    f.write_text("x")
     with pytest.raises(StoreError, match="not a directory"):
-        Store(str(old))
+        Store(str(f))
 
 
 def test_delete_missing_is_a_noop(store):

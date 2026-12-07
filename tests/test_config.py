@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from invariex.config import DbConfig, Settings
 
 
@@ -7,15 +9,8 @@ def test_default_path_is_a_directory_of_job_files():
     assert "job files" in cfg.describe
 
 
-def test_db_path_env_overrides_default():
-    assert DbConfig.from_env({"INVARIEX_DB_PATH": "/x/y"}).path == "/x/y"
-
-
-def test_removed_turso_settings_are_ignored():
-    cfg = DbConfig.from_env(
-        {"TURSO_DATABASE_URL": "libsql://db.turso.io", "TURSO_AUTH_TOKEN": "tok"}
-    )
-    assert cfg == DbConfig()
+def test_home_env_moves_the_job_dir():
+    assert DbConfig.from_env({"INVARIEX_HOME": "/x/y"}).path == str(Path("/x/y") / "jobs")
 
 
 def test_settings_llm_availability():

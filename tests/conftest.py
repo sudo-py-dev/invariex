@@ -32,6 +32,12 @@ def settings(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _private_home(tmp_path_factory, monkeypatch):
+    """Never write to the real per-user data folder from a test."""
+    monkeypatch.setenv("INVARIEX_HOME", str(tmp_path_factory.mktemp("invariex-home")))
+
+
+@pytest.fixture(autouse=True)
 def _unsandboxed_by_default(monkeypatch, request):
     """Most tests exercise logic, not isolation, and CI runners may lack user namespaces.
 
