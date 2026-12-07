@@ -14,7 +14,11 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
 - Coverage report: every session ends with which planned checks ran, which ran without
   naming the file, and which did not, plus runs that ended in `ENV_ERROR`. It is in the
   finish output, in `coverage.json`, and appended to the Markdown report. A file with
-  checks not run is reported as unchecked, not clean.
+  checks not run is reported as unchecked, not clean. It is built from the agent's own
+  tool-call log, so it records effort, not proof. A target counts as checked only when a
+  call that completed names the file exactly (a path, a file name or a dotted module); an
+  engine that ran only on other files is "ran elsewhere", listed but not counted, and
+  errored or ENV_ERROR calls count as nothing.
 - `run_stress` free-threaded mode (`free_threaded=true`): Python tests run on a
   free-threaded CPython (3.13t+, PEP 703) with the GIL forced off, so threads truly run
   in parallel. The baseline runs the same interpreter with the GIL forced on, so

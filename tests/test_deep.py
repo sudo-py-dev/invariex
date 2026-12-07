@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from invariex.deep import (
+    _mentions,
     coverage,
     coverage_markdown,
     plan_target,
@@ -188,3 +191,75 @@ def test_standard_session_has_no_plan_but_still_writes_coverage(tmp_path, monkey
     assert "Check plan" not in start["content"][0]["text"]
     fin = dispatch("invariex_session_finish", {"session": _sid(start)})["content"][0]["text"]
     assert "coverage: engine calls: none" in fin and "coverage=" in fin
+
+
+# ---- coverage must not overstate -------------------------------------------------
+
+
+def _row(tmp_path, transcript, engine="find_variants"):
+    cov = coverage(transcript, _plan(tmp_path))
+    return cov, {r["engine"]: r["status"] for r in cov["targets"][0]["checks"]}[engine]
+
+
+def test_ran_elsewhere_is_not_counted_as_done(tmp_path):
+    transcript = [
+        {"tool": "run_http_race", "input": {"server_command": "npm start"}, "out": {"ok": True}}
+    ]
+    cov, status = _row(tmp_path, transcript, "run_http_race")
+    assert status == "ran_elsewhere"
+    assert cov["targets"][0]["unconfirmed"] == ["run_http_race"]
+    assert cov["complete"] is False
+    assert "ran elsewhere only" in "\n".join(render_coverage(cov))
+    assert "ran_elsewhere" in coverage_markdown(cov)
+
+
+def test_one_engine_call_does_not_mark_every_target_ran(tmp_path):
+    plans = _plan(tmp_path)
+    transcript = [{"tool": "find_variants", "input": {"file": "other.ts"}, "out": {"ok": True}}]
+    cov = coverage(transcript, plans)
+    rows = {r["engine"]: r["status"] for r in cov["targets"][0]["checks"]}
+    assert rows["find_variants"] == "ran_elsewhere"
+
+
+def test_errored_and_env_error_calls_count_as_nothing(tmp_path):
+    transcript = [
+        {"tool": "find_variants", "input": {"file": "api.ts"}, "out": {"ok": False}},
+        {
+            "tool": "find_variants",
+            "input": {"file": "api.ts"},
+            "out": {"ok": True, "env_error": "program not found: node"},
+        },
+    ]
+    cov, status = _row(tmp_path, transcript)
+    assert status == "not_run"
+    assert cov["failed_calls"] == 2
+    assert "errored and are not counted" in "\n".join(render_coverage(cov))
+
+
+@pytest.mark.parametrize(
+    "value, named",
+    [
+        ("api.ts", True),
+        ("src/api.ts", True),
+        ("/work/src/api.ts", True),
+        ("api.tsx", False),
+        ("myapi.ts", False),
+        ("a note about the api in prose", False),
+        ("api", False),
+    ],
+)
+def test_target_match_is_exact_not_a_substring(value, named):
+    entry = {"tool": "find_variants", "input": {"file": value}}
+    assert _mentions(entry, "api.ts") is named
+
+
+def test_module_form_matches_only_the_dotted_path():
+    entry = {"tool": "run_check", "input": {"spec_module": "pkg.accounts.ledger"}}
+    assert _mentions(entry, "pkg/accounts/ledger.py") is True
+    assert _mentions(entry, "pkg/ledger_other.py") is False
+    assert _mentions({"tool": "x", "input": {"spec_module": "accounting"}}, "acct.py") is False
+
+
+def test_nested_inputs_are_searched():
+    entry = {"tool": "run_stress", "input": {"cfg": {"files": ["src/api.ts"]}}}
+    assert _mentions(entry, "api.ts") is True

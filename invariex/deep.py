@@ -10,7 +10,6 @@ with the tool calls the session actually made.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -200,25 +199,66 @@ def render_plan(plans: list[TargetPlan], listed: set[str] | None = None) -> str:
 # ---- coverage ------------------------------------------------------------------
 
 
+def _strings(value: Any) -> list[str]:
+    """Every string in a tool call's input, however deeply nested."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [x for v in value.values() for x in _strings(v)]
+    if isinstance(value, (list, tuple)):
+        return [x for v in value for x in _strings(v)]
+    return []
+
+
 def _mentions(entry: dict[str, Any], path: str) -> bool:
-    """Did this tool call name the target (its path, file name or module stem)?"""
-    blob = json.dumps(entry.get("input", {}), default=str)
-    p = Path(path)
-    stem = p.stem
-    return path in blob or p.name in blob or (len(stem) > 3 and stem in blob)
+    """Did this tool call name the target file, as a path, a file name or a module?
+
+    The path or file name must stand alone (not sit inside a longer name), and a module
+    name counts only when an argument is a dotted module path ending in the target's
+    path, so `acct` does not match `accounting.py` and a word in prose does not match.
+    """
+    p = Path(path.replace("\\", "/"))
+    name = re.escape(p.name)
+    full = re.escape(p.as_posix())
+    token = re.compile(rf"(?<![\w.-])(?:{full}|{name})(?![\w-])")
+    dotted = ".".join(p.with_suffix("").parts)
+    for text in _strings(entry.get("input", {})):
+        text = text.replace("\\", "/")
+        if token.search(text):
+            return True
+        if (
+            p.suffix == ".py"
+            and re.fullmatch(r"[\w.]+", text)
+            and (text == dotted or dotted.endswith("." + text))
+        ):
+            return True
+    return False
+
+
+def _completed(entry: dict[str, Any]) -> bool:
+    """A call counts only if the tool ran: not an error and not an ENV_ERROR."""
+    out = entry.get("out")
+    if isinstance(out, dict):
+        return bool(out.get("ok", True)) and not out.get("env_error")
+    return True
 
 
 def coverage(transcript: list[dict[str, Any]], plans: list[TargetPlan]) -> dict[str, Any]:
     """What ran, per planned target and engine, from the session's tool-call log.
 
-    A planned engine is ``ran`` when a call to it named the target, ``ran_elsewhere``
-    when it ran in the session without naming the target (e.g. a request race against
-    the whole server), and ``not_run`` otherwise.
+    The log is what the agent called, so this is a record of effort, not proof of
+    analysis. A planned engine is ``ran`` when a call that completed named the target,
+    ``ran_elsewhere`` when it completed in the session without naming the target (for
+    example a request race against the whole server), and ``not_run`` otherwise. Only
+    ``ran`` counts as done: ``ran_elsewhere`` is listed as unconfirmed. Calls that
+    errored, or ended in ENV_ERROR, count as nothing.
     """
     calls = [e for e in transcript if e.get("tool") in ENGINES or e.get("tool") == "run_test"]
+    done_calls = [e for e in calls if _completed(e)]
     ran: dict[str, int] = {}
-    for e in calls:
+    for e in done_calls:
         ran[e["tool"]] = ran.get(e["tool"], 0) + 1
+    failed = len(calls) - len(done_calls)
     env_errors = sum(
         1 for e in transcript if isinstance(e.get("out"), dict) and e["out"].get("env_error")
     )
@@ -226,7 +266,7 @@ def coverage(transcript: list[dict[str, Any]], plans: list[TargetPlan]) -> dict[
     for p in plans:
         rows = []
         for eng in p.engines:
-            named = [e for e in calls if e["tool"] == eng and _mentions(e, p.path)]
+            named = [e for e in done_calls if e["tool"] == eng and _mentions(e, p.path)]
             status = "ran" if named else ("ran_elsewhere" if ran.get(eng) else "not_run")
             rows.append({"engine": eng, "status": status, "calls": len(named)})
         targets.append(
@@ -235,27 +275,33 @@ def coverage(transcript: list[dict[str, Any]], plans: list[TargetPlan]) -> dict[
                 "security": p.security,
                 "checks": rows,
                 "not_run": [r["engine"] for r in rows if r["status"] == "not_run"],
+                "unconfirmed": [r["engine"] for r in rows if r["status"] == "ran_elsewhere"],
             }
         )
     return {
         "engine_calls": ran,
+        "failed_calls": failed,
         "env_errors": env_errors,
         "targets": targets,
-        "complete": all(not t["not_run"] for t in targets),
+        "complete": all(not t["not_run"] and not t["unconfirmed"] for t in targets),
     }
 
 
 def render_coverage(cov: dict[str, Any]) -> list[str]:
     calls = ", ".join(f"{k}x{v}" for k, v in sorted(cov["engine_calls"].items())) or "none"
     lines = [f"coverage: engine calls: {calls}"]
+    if cov["failed_calls"]:
+        lines.append(f"  {cov['failed_calls']} engine call(s) errored and are not counted")
     if cov["env_errors"]:
         lines.append(f"  {cov['env_errors']} run(s) ended in ENV_ERROR: those checks did not run")
     for t in cov["targets"]:
-        done = sum(1 for r in t["checks"] if r["status"] != "not_run")
+        done = sum(1 for r in t["checks"] if r["status"] == "ran")
         tag = " [SECURITY]" if t["security"] else ""
         line = f"  {t['path']}{tag}: {done}/{len(t['checks'])} planned checks ran"
         if t["not_run"]:
             line += " - NOT run: " + ", ".join(t["not_run"]) + " (not clean, unchecked)"
+        if t["unconfirmed"]:
+            line += " - ran elsewhere only, not shown on this file: " + ", ".join(t["unconfirmed"])
         lines.append(line)
     if cov["targets"] and not cov["complete"]:
         lines.append("  The hunt is incomplete: report unchecked targets as unchecked.")
@@ -281,7 +327,8 @@ def coverage_markdown(cov: dict[str, Any]) -> str:
         out += [
             "",
             (
-                "**Incomplete:** checks marked `not_run` were not performed. "
+                "**Incomplete:** checks marked `not_run` were not performed, and "
+                "`ran_elsewhere` means the engine ran but no call named this file. "
                 "Those targets are unchecked, not clean."
             ),
         ]
