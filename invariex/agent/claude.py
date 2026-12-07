@@ -28,6 +28,33 @@ LOG_REVISION = {
 }
 
 
+MAX_RESULT_CHARS = 8000
+
+
+def _payload_json(payload: dict[str, Any], limit: int = MAX_RESULT_CHARS) -> str:
+    """Tool result as JSON the model can parse, at most ``limit`` characters.
+
+    Tool data may hold sets, paths or other non-JSON values (``default=str``). When the
+    result is too long, ``data`` is dropped first and then ``content`` is cut, so the
+    text stays valid JSON instead of a string sliced mid-token.
+    """
+    text = json.dumps(payload, default=str)
+    if len(text) <= limit:
+        return text
+    slim = {k: v for k, v in payload.items() if k != "data"}
+    slim["truncated"] = True
+    text = json.dumps(slim, default=str)
+    if len(text) <= limit:
+        return text
+    content = str(slim.get("content", ""))
+    while len(text) > limit and content:
+        # Escaping can make the JSON longer than the text; cut until it fits.
+        content = content[: max(0, len(content) - (len(text) - limit) - 16)]
+        slim["content"] = content + " ...[truncated]"
+        text = json.dumps(slim, default=str)
+    return text
+
+
 class ClaudeAgent:
     """Drives Claude through the invariex tool-use loop over one target."""
 
@@ -93,6 +120,8 @@ class ClaudeAgent:
                         r = tool.run(**tu.input)
                     except TypeError as e:  # malformed tool arguments from the model
                         r = ToolResult(False, f"bad arguments for {tu.name}: {e}")
+                    except Exception as e:  # a tool bug must not end a paid scan midway
+                        r = ToolResult(False, f"{tu.name} failed: {type(e).__name__}: {e}")
                     payload = {"ok": r.ok, "content": r.content, "data": r.data}
                     col.observe(tu.name, tu.input, r.ok, r.data)
                 col.transcript.append({"tool": tu.name, "input": tu.input, "out": payload})
@@ -100,7 +129,7 @@ class ClaudeAgent:
                     {
                         "type": "tool_result",
                         "tool_use_id": tu.id,
-                        "content": json.dumps(payload)[:8000],
+                        "content": _payload_json(payload),
                     }
                 )
             messages.append({"role": "user", "content": results})

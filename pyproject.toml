@@ -12,11 +12,22 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [{ name = "sudo-py-dev" }]
-keywords = ["formal-methods", "concurrency", "bug-finding", "lean", "llm", "sarif", "mcp", "turso"]
+keywords = ["formal-methods", "concurrency", "bug-finding", "race-detection", "free-threading", "lean", "llm", "sarif", "mcp", "turso"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
 ]
 dependencies = [
     "libsql>=0.1.11",   # Turso / libSQL: local file, remote, or embedded replica
@@ -34,6 +45,7 @@ Homepage = "https://github.com/sudo-py-dev/invariex"
 Repository = "https://github.com/sudo-py-dev/invariex"
 Issues = "https://github.com/sudo-py-dev/invariex/issues"
 Changelog = "https://github.com/sudo-py-dev/invariex/blob/main/CHANGELOG.md"
+Security = "https://github.com/sudo-py-dev/invariex/blob/main/SECURITY.md"
 
 [dependency-groups]
 # Third-party packages the regression benchmark's reproduction tests import
@@ -59,14 +71,30 @@ path = "invariex/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["invariex"]
 
+[tool.hatch.build.targets.sdist]
+# Source, tests and benchmarks ship (distros run the tests); CI config and the lock do not.
+exclude = [".github", "uv.lock", ".invariex", "benchmarks/regressions/.cache"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "ISC", "RUF"]
-# RUF012: tool `input_schema` class attributes are intentional, effectively-constant schemas.
-ignore = ["RUF012"]
+select = ["E", "F", "I", "UP", "B", "ISC", "RUF", "S", "ASYNC", "PIE", "C4", "LOG", "T10", "EXE"]
+ignore = [
+    "RUF012",  # tool `input_schema` class attributes are intentional, effectively-constant schemas
+    # Running other programs is this tool's job; every call goes through argv lists (never a
+    # shell string built from input) and, for untrusted code, through invariex.sandbox.
+    "S603",
+    "S607",
+    "S101",  # asserts here narrow types for the checker; they guard no security decision
+    "S311",  # `random` seeds reproducible schedules, never secrets
+    "S108",  # /tmp paths name locations inside the sandbox's own tmpfs, not the host's
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "ASYNC", "PIE", "C4"]
+"benchmarks/**" = ["S"]
 
 [tool.ruff.format]
 quote-style = "double"

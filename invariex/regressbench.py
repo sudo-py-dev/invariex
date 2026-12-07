@@ -78,9 +78,11 @@ def _case_dir(case: dict, which: str, cache: Path) -> Path:
     if dest.is_dir():
         return dest
     url = case["upstream"].rstrip("/").replace("github.com", "codeload.github.com")
+    if not url.startswith("https://"):
+        raise ValueError(f"upstream must be an https URL: {case['upstream']!r}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with urllib.request.urlopen(f"{url}/tar.gz/{ref}", timeout=60) as r:
+        with urllib.request.urlopen(f"{url}/tar.gz/{ref}", timeout=60) as r:  # noqa: S310
             blob = r.read()
     except (OSError, urllib.error.URLError):
         # codeload can be blocked where git is not (proxies, egress allowlists).
@@ -88,17 +90,38 @@ def _case_dir(case: dict, which: str, cache: Path) -> Path:
             return dest
         raise
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
-        try:
-            tf.extractall(dest, filter="data")
-        except TypeError:  # extraction filters need Python >= 3.10.12
-            tf.extractall(dest)
+        _safe_extract(tf, dest)
     # codeload tarballs carry one top-level directory; flatten it away.
-    top = [p for p in dest.iterdir()]
+    top = list(dest.iterdir())
     if len(top) == 1 and top[0].is_dir():
         for child in top[0].iterdir():
             child.rename(dest / child.name)
         top[0].rmdir()
     return dest
+
+
+def _safe_extract(tf: tarfile.TarFile, dest: Path) -> None:
+    """Extract ``tf`` into ``dest`` refusing anything that could land outside it.
+
+    Python >= 3.10.12 has the ``data`` filter (PEP 706), which does this and more. Older
+    3.10 patch releases do not, and a bare ``extractall`` there follows ``../`` paths,
+    absolute paths and links out of ``dest``: so on those we check every member
+    ourselves and extract regular files and directories only.
+    """
+    if hasattr(tarfile, "data_filter"):
+        tf.extractall(dest, filter="data")
+        return
+    root = dest.resolve()
+    safe = []
+    for m in tf.getmembers():
+        target = (root / m.name).resolve()
+        if target != root and root not in target.parents:
+            raise ValueError(f"refusing tar member outside the destination: {m.name!r}")
+        if m.isfile() or m.isdir():
+            m.mode &= 0o755  # no setuid/setgid/sticky bits from a downloaded tree
+            safe.append(m)
+        # links, devices and fifos are skipped: a source tree does not need them
+    tf.extractall(dest, members=safe)  # noqa: S202 - every member was checked above
 
 
 def _git_clone(upstream: str, ref: str, dest: Path) -> bool:
@@ -328,7 +351,7 @@ def format_readme_table(manifest: dict) -> str:
         exp = c.get("expected", {})
         discovery = "selected" if exp.get("selected_in_budget", True) else "missed"
         if c.get("verification", {}).get("engine") is None:
-            fail_old = pass_fixed = "uncovered"
+            fail_old = pass_fixed = "uncovered"  # noqa: S105 - a score, not a secret
         else:
             fail_old = "flagged" if exp.get("fail_on_old", True) else "clean"
             pass_fixed = "clean" if exp.get("pass_on_fixed", True) else "flagged"

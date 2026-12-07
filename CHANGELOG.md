@@ -3,6 +3,44 @@
 Every release is a git tag, a PyPI version and an entry here.
 Versions follow semver: patch for fixes, minor for features, major for breaking changes.
 
+## [Unreleased]
+
+### Added
+- `run_stress` free-threaded mode (`free_threaded=true`): Python tests run on a
+  free-threaded CPython (3.13t+, PEP 703) with the GIL forced off, so threads truly run
+  in parallel. The baseline runs the same interpreter with the GIL forced on, so
+  "passes with the GIL, fails without it" is reported as a lead. Found via
+  `INVARIEX_FT_PYTHON`, the running interpreter, or `python3.Nt` on PATH; without one
+  the result is `UNAVAILABLE`, never a pass.
+- `security` workflow: zizmor audits the workflows and pip-audit checks every locked
+  dependency, on each PR and weekly. Dependabot keeps actions and `uv.lock` current.
+- `SECURITY.md` (private reporting, threat model, what the sandbox does not cover) and
+  `CONTRIBUTING.md`.
+
+### Fixed
+- Security: on Python 3.10.0-3.10.11 (no PEP 706 tar filters) the regression
+  benchmark extracted downloaded tarballs with a bare `extractall`, which follows `../`
+  paths, absolute paths and links out of the cache. Members are now validated and only
+  regular files and directories are extracted.
+- Security: mined invariant candidates were evaluated with `eval`. They are now compiled
+  by a strict AST interpreter that accepts only the comparison shapes the miner emits,
+  so an `expr` returned from a sandboxed run can never execute code on the host.
+- Invariant mining crashed with `NameError` on fields that held NaN or infinity; such
+  fields now get no candidate.
+- The LLM agent loop sent the model JSON sliced mid-token when a tool result was over
+  8 KB, and crashed on tool data that is not JSON-serializable (sets, paths) or on an
+  unexpected tool exception. Results are now always valid JSON within the limit, and a
+  failing tool is reported to the model instead of ending the scan.
+- A failed libSQL sync with a remote database was silently ignored; it now warns that
+  job state stays local until the next successful sync.
+- The default model is now `claude-opus-5-5` (override with `INVARIEX_MODEL`).
+
+### Changed
+- Every GitHub Action is pinned to a commit SHA, checkouts no longer persist the token,
+  and the release workflow starts from no permissions, grants each job only what it
+  needs, and never restores a build cache.
+- Ruff now also enforces the flake8-bandit (`S`), async, and comprehension rule sets.
+
 ## [0.1.0] - 2026-12-03
 
 First public release.

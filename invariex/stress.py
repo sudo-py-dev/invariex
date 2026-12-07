@@ -6,8 +6,11 @@ Pure helpers (no process spawning) so they test without a sandbox. The tool in
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 from dataclasses import dataclass, field
 
@@ -53,6 +56,55 @@ else:
 """
 
 
+# Free-threaded CPython (PEP 703, 3.13t+): threads run bytecode truly in parallel, so a
+# read-modify-write that the GIL serialises almost every time interleaves for real.
+# -X gil=0 keeps the GIL off even when a C extension that has not declared free-threading
+# support is imported (without it CPython silently turns the GIL back on).
+FT_ENV = "INVARIEX_FT_PYTHON"
+FT_CANDIDATES = ("python3.15t", "python3.14t", "python3.13t")
+FT_NOTE = (
+    "free-threaded CPython, GIL forced off (-X gil=0). A crash inside a C extension that has "
+    "not declared free-threading support is that extension's limit, not a finding by itself"
+)
+
+
+def is_free_threaded(exe: str, timeout: float = 15.0) -> bool:
+    """True when ``exe`` is a CPython built with ``Py_GIL_DISABLED`` (a 't' build)."""
+    probe = "import sysconfig; print(sysconfig.get_config_var('Py_GIL_DISABLED'))"
+    try:
+        out = subprocess.run(
+            [exe, "-c", probe], capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and out.stdout.strip() == "1"
+
+
+def find_free_threaded_python(env: dict[str, str] | None = None) -> tuple[str | None, str]:
+    """Locate a free-threaded interpreter: (path or None, how it was found or why not).
+
+    Order: ``$INVARIEX_FT_PYTHON`` (point it at a venv's python that has the project's test
+    dependencies), the interpreter invariex itself runs on, then ``python3.Nt`` on PATH.
+    """
+    env = os.environ if env is None else env
+    explicit = env.get(FT_ENV, "").strip()
+    if explicit:
+        exe = shutil.which(explicit) or explicit
+        if is_free_threaded(exe):
+            return exe, f"${FT_ENV}"
+        return None, f"${FT_ENV}={explicit} is not a free-threaded CPython"
+    if is_free_threaded(sys.executable):
+        return sys.executable, "the interpreter invariex runs on"
+    for name in FT_CANDIDATES:
+        exe = shutil.which(name)
+        if exe and is_free_threaded(exe):
+            return exe, f"{name} on PATH"
+    return None, (
+        "no free-threaded CPython found (install one with `uv python install 3.14t`, then "
+        f"set {FT_ENV} to a venv python built on it that has the test dependencies)"
+    )
+
+
 @dataclass
 class Plan:
     language: str
@@ -72,13 +124,24 @@ def build_plan(
     sources: list[str] | None = None,
     packages: str = "./...",
     test_filter: str = "",
+    free_threaded: bool = False,
+    interpreter: str | None = None,
 ) -> Plan:
-    """Turn a request into the command(s) to run. Raises ValueError on a bad request."""
+    """Turn a request into the command(s) to run. Raises ValueError on a bad request.
+
+    ``free_threaded`` (python only) runs the stressed command on ``interpreter``, a
+    free-threaded CPython, with the GIL forced off; the baseline runs the same interpreter
+    with the GIL forced on, so "passes with the GIL, fails without it" is a lead.
+    """
     lang = language.lower()
     if lang == "c++":
         lang = "cpp"
     if lang not in LANGUAGES:
         raise ValueError(f"language must be one of {', '.join(LANGUAGES)}")
+    if free_threaded and lang != "python":
+        raise ValueError("free_threaded applies to python only")
+    if free_threaded and not interpreter:
+        raise ValueError("free_threaded needs the free-threaded interpreter to run")
     if not isinstance(runs, int) or isinstance(runs, bool) or not 1 <= runs <= MAX_RUNS:
         raise ValueError(f"runs must be an integer from 1 to {MAX_RUNS}")
     if lang == "go":
@@ -123,9 +186,23 @@ def build_plan(
         raise ValueError("python command is empty")
     # The interpreter invariex runs on: bare `python` may not exist and `python3` may
     # point outside the project's venv.
-    py = shlex.quote(sys.executable)
-    sh = " ".join([py, "-c", shlex.quote(PY_BOOT), *(shlex.quote(p) for p in parts)])
-    plain = " ".join([py, *(shlex.quote(p) for p in parts)])
+    py = shlex.quote(interpreter or sys.executable)
+    args = [shlex.quote(p) for p in parts]
+    if free_threaded:
+        sh = " ".join([py, "-X", "gil=0", "-c", shlex.quote(PY_BOOT), *args])
+        plain = " ".join([py, "-X", "gil=1", *args])
+        return Plan(
+            "python",
+            runs,
+            sh,
+            {},
+            False,
+            "free-threaded (no GIL) + switch interval 1us + random yields",
+            FT_NOTE,
+            baseline=plain,
+        )
+    sh = " ".join([py, "-c", shlex.quote(PY_BOOT), *args])
+    plain = " ".join([py, *args])
     return Plan(
         "python", runs, sh, {}, False, "switch interval 1us + random yields", baseline=plain
     )

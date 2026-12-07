@@ -163,7 +163,7 @@ class Job:
     budget_calls: int = 50  # max model revisions per target (plan: 50)
     calls_used: int = 0
     iteration: int = 0
-    model_version: str = "claude-opus-4-8"
+    model_version: str = "claude-opus-5-5"
     candidates: list[Candidate] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     created_at: float = field(default_factory=time.time)

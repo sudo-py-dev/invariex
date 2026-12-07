@@ -55,6 +55,7 @@ intent  →  check  →  triage  →  prove  →  fix
 - Crash/recovery, retry and failure-path bugs (fsync retry, stale leader)
 - Non-linearizable objects (caches, queues, stores) with **no invariant written at all**
 - Deadlocks, and livelocks in retry loops (checked under weak fairness)
+- Races the GIL hides, by stress-testing on free-threaded (no-GIL) CPython
 - …any invariant you can state
 
 </td></tr>
@@ -147,6 +148,7 @@ or falls back to something else. It never reports a pass because a tool was abse
 | `anthropic` (`uv sync --extra llm`) | The LLM agent for `scan` | The offline agent checks the `--spec` you give it. |
 | `semgrep` | Variant search | Falls back to a regex search and says so. |
 | Stress toolchain: `go`, `cc`, `c++`, `cargo`, `python3` for Go, C, C++, Rust, Python | `run_stress` | Returns `UNAVAILABLE`: nothing ran, infer nothing. |
+| A free-threaded CPython (`uv python install 3.14t`; point `INVARIEX_FT_PYTHON` at a venv python built on it) | `run_stress` with `free_threaded` | Returns `UNAVAILABLE`. The default Python stress mode still runs. |
 | The test runner named in a reproduction command (`pytest`, `cargo`, ...) | `run_test`, reproduction re-runs | Reports the runner is not installed; no finding is confirmed. |
 | `git` | Verifying a fix patch | The fix stays `unverified`. |
 
@@ -244,6 +246,9 @@ the checker and the MCP server need no sandbox at all.
 
 Not covered: a kernel or bubblewrap escape, and a repro that needs the network (it
 will fail by design).
+
+Found a way out of the sandbox? Please report it privately: see
+[SECURITY.md](https://github.com/sudo-py-dev/invariex/blob/main/SECURITY.md).
 
 ### Storage (Turso / libSQL)
 

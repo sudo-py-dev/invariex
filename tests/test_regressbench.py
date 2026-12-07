@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from invariex.regressbench import format_readme_table, format_table, run_case
 
 BUGGY = """
@@ -187,3 +189,70 @@ def test_repro_with_missing_dependency_is_skipped_not_scored(tmp_path):
     legs = {leg.name: leg for leg in res.legs}
     assert legs["repro on old"].observed == "skipped"
     assert res.as_expected
+
+
+def _tar(members: dict[str, bytes], links: dict[str, str] | None = None) -> bytes:
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        for name, target in (links or {}).items():
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            tf.addfile(info)
+    return buf.getvalue()
+
+
+def _extract_legacy(blob: bytes, dest: Path, monkeypatch) -> None:
+    """Run the pre-PEP 706 branch, as on Python 3.10.0-3.10.11."""
+    import io
+    import tarfile
+
+    from invariex import regressbench
+
+    monkeypatch.delattr(tarfile, "data_filter", raising=False)
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
+        regressbench._safe_extract(tf, dest)
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_safe_extract_legacy_refuses_path_traversal(tmp_path, monkeypatch):
+    dest = tmp_path / "out"
+    dest.mkdir()
+    blob = _tar({"top/ok.py": b"x = 1\n", "top/../../evil.py": b"boom\n"})
+    with pytest.raises(ValueError, match="outside"):
+        _extract_legacy(blob, dest, monkeypatch)
+    assert not (tmp_path / "evil.py").exists()
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_safe_extract_legacy_skips_links_keeps_files(tmp_path, monkeypatch):
+    dest = tmp_path / "out"
+    dest.mkdir()
+    blob = _tar({"top/ok.py": b"x = 1\n"}, links={"top/escape": "/etc"})
+    _extract_legacy(blob, dest, monkeypatch)
+    assert (dest / "top" / "ok.py").read_text() == "x = 1\n"
+    assert not (dest / "top" / "escape").exists()
+
+
+def test_safe_extract_uses_data_filter_when_available(tmp_path):
+    import io
+    import tarfile
+
+    import pytest
+
+    from invariex import regressbench
+
+    if not hasattr(tarfile, "data_filter"):
+        pytest.skip("this Python has no PEP 706 filters")
+    dest = tmp_path / "out"
+    dest.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(_tar({"../evil.py": b"x"})), mode="r:gz") as tf:
+        with pytest.raises(tarfile.FilterError):
+            regressbench._safe_extract(tf, dest)

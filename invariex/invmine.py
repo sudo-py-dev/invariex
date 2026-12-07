@@ -21,10 +21,14 @@ by a reproduction test. Nothing here is a finding.
 
 from __future__ import annotations
 
+import ast
 import itertools
 import json
+import math
+import operator
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -131,6 +135,11 @@ def _num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def _finite(v: Any) -> bool:
+    """False for NaN and +-inf: they have no Python literal and NaN equals nothing."""
+    return not isinstance(v, float) or math.isfinite(v)
+
+
 def infer(samples: Samples, min_support: int = MIN_SUPPORT) -> list[Candidate]:
     """Propose candidates from snapshots. Needs ``min_support`` snapshots per class."""
     out: list[Candidate] = []
@@ -139,7 +148,13 @@ def infer(samples: Samples, min_support: int = MIN_SUPPORT) -> list[Candidate]:
         n = len(snaps)
         if n < min_support:
             continue
-        fields = sorted(set.intersection(*(set(s) for s in snaps)))
+        # A field that ever held NaN or inf gets no candidate: no literal can state it and
+        # NaN compares unequal to itself, so any guess about it would be noise.
+        fields = sorted(
+            f
+            for f in set.intersection(*(set(s) for s in snaps))
+            if all(_finite(s[f]) for s in snaps)
+        )
         nums = [f for f in fields if all(_num(s[f]) for s in snaps)]
 
         def add(
@@ -211,15 +226,68 @@ def infer(samples: Samples, min_support: int = MIN_SUPPORT) -> list[Candidate]:
     return out
 
 
+_CMP: dict[type, Callable[[Any, Any], bool]] = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+    ast.In: lambda a, b: a in b,
+}
+
+
+def _term(node: ast.AST) -> Callable[[dict], Any]:
+    """One side of a candidate: ``s['f']``, ``s['a'] + s['b']`` or a literal."""
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "s"
+        and isinstance(node.slice, ast.Constant)
+        and isinstance(node.slice.value, str)
+    ):
+        key = node.slice.value
+        return lambda st: st[key]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _term(node.left), _term(node.right)
+        return lambda st: left(st) + right(st)
+    try:
+        value = ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError) as e:
+        raise ValueError(f"unsupported term in candidate: {ast.dump(node)[:80]}") from e
+    return lambda st: value
+
+
+def compile_expr(expr: str) -> Callable[[dict], bool]:
+    """Compile a candidate ``expr`` without ``eval``.
+
+    Only the shapes :func:`infer` emits are accepted: one comparison whose sides are a
+    state field ``s['f']``, a sum of fields, or a Python literal. Anything else raises
+    ValueError, so an ``expr`` that came back from a sandboxed run (untrusted text) can
+    never execute code in this process.
+    """
+    try:
+        tree = ast.parse(expr, mode="eval").body
+    except SyntaxError as e:
+        raise ValueError(f"candidate expr does not parse: {expr!r}") from e
+    if not (isinstance(tree, ast.Compare) and len(tree.ops) == 1):
+        raise ValueError(f"candidate expr must be one comparison: {expr!r}")
+    op = _CMP.get(type(tree.ops[0]))
+    if op is None:
+        raise ValueError(f"unsupported comparison in candidate: {expr!r}")
+    left, right = _term(tree.left), _term(tree.comparators[0])
+    return lambda st: op(left(st), right(st))
+
+
 def predicate(cand: Candidate):
-    """A state -> bool function for a state-only candidate (the expr is generated here)."""
+    """A state -> bool function for a state-only candidate (no ``eval``: see compile_expr)."""
     if not cand.stateful or not cand.expr:
         raise ValueError("candidate needs history, not a single state")
-    code = compile(cand.expr, "<candidate>", "eval")
+    test = compile_expr(cand.expr)
 
     def pred(state: dict) -> bool:
         try:
-            return bool(eval(code, {"__builtins__": {}}, {"s": state}))
+            return bool(test(state))
         except (KeyError, TypeError):
             return True  # a field this model does not have says nothing
 

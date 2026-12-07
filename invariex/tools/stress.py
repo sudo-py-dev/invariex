@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import shutil
 from dataclasses import replace
+from pathlib import Path
 
 from ..sandbox import SandboxUnavailable, run_sandboxed, shell_argv
-from ..stress import LANGUAGES, MAX_RUNS, Plan, build_plan, judge
+from ..stress import LANGUAGES, MAX_RUNS, Plan, build_plan, find_free_threaded_python, judge
 from .base import Tool, ToolResult, register
 
 _TOOLCHAIN = {"go": "go", "c": "cc", "cpp": "c++", "rust": "cargo", "python": "python3"}
@@ -25,7 +26,11 @@ class RunStress(Tool):
         "TIMEOUT, CLEAN "
         "(no failure in N runs: evidence only, never proof), UNAVAILABLE (toolchain missing: "
         "nothing ran, infer nothing). A lead carries the exact failing command as the repro "
-        "and the seed. c/cpp need `sources`; Rust needs a nightly toolchain."
+        "and the seed. c/cpp need `sources`; Rust needs a nightly toolchain. Python with "
+        "`free_threaded`: runs on a free-threaded CPython (3.13t+) with the GIL forced off, so "
+        "threads truly run in parallel; the baseline is the same interpreter with the GIL on, "
+        "so passing with the GIL and failing without it is a lead. Set INVARIEX_FT_PYTHON to "
+        "a free-threaded venv python that has the test dependencies."
     )
     input_schema = {
         "type": "object",
@@ -44,6 +49,10 @@ class RunStress(Tool):
             "packages": {"type": "string", "description": "go packages (default ./...)."},
             "test_filter": {"type": "string", "description": "go -run regexp."},
             "timeout": {"type": "integer", "description": "Seconds per invocation (default 120)."},
+            "free_threaded": {
+                "type": "boolean",
+                "description": "python only: run on a free-threaded CPython, GIL off.",
+            },
         },
         "required": ["language"],
     }
@@ -57,12 +66,31 @@ class RunStress(Tool):
         packages: str = "./...",
         test_filter: str = "",
         timeout: int = 120,
+        free_threaded: bool = False,
     ) -> ToolResult:
+        interpreter = None
+        if free_threaded and str(language).lower() == "python":
+            interpreter, how = find_free_threaded_python()
+            if interpreter is None:
+                return ToolResult(
+                    True,
+                    f"UNAVAILABLE: {how}. Nothing ran and no result should be inferred.",
+                    {"stress": True, "verdict": "unavailable", "reason": how},
+                )
         try:
-            plan = build_plan(language, runs, command, sources, packages, test_filter)
+            plan = build_plan(
+                language,
+                runs,
+                command,
+                sources,
+                packages,
+                test_filter,
+                free_threaded=bool(free_threaded),
+                interpreter=interpreter,
+            )
         except ValueError as e:
             return ToolResult(False, f"bad request: {e}")
-        tool = _TOOLCHAIN[plan.language]
+        tool = interpreter or _TOOLCHAIN[plan.language]
         if shutil.which(tool) is None:
             reason = f"toolchain '{tool}' is not installed"
             return ToolResult(
@@ -75,6 +103,13 @@ class RunStress(Tool):
         # or cgroup isolation still apply.
         mem = self.policy.memory_mb if plan.language == "python" else 0
         policy = replace(self.policy, timeout=timeout, memory_mb=mem)
+        if interpreter:
+            # The free-threaded interpreter usually lives under $HOME (uv, pyenv) or in a venv,
+            # neither of which the sandbox mounts: expose both, read-only.
+            exe = Path(interpreter)
+            extra = {str(exe.parent.parent), str(exe.resolve().parent.parent)}
+            binds = tuple(sorted({*policy.extra_ro_binds, *extra}))
+            policy = replace(policy, extra_ro_binds=binds)
         invocations = 1 if plan.in_process_count else plan.runs
         results = []
         try:
@@ -111,6 +146,8 @@ class RunStress(Tool):
             f"{plan.language}: {plan.detector}; {plan.runs} run(s) requested, "
             f"{len(results)} invocation(s) executed; schedules not enumerated"
         )
+        if plan.note and plan.language == "python":
+            bound += f"; {plan.note}"
         data = {"stress": True, "verdict": v["verdict"], "bound": bound, "runs": v["runs"]}
         ex = v.get("example")
         if v["verdict"] in ("race", "flaky"):

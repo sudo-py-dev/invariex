@@ -31,3 +31,18 @@ def test_build_agent_with_key_but_no_sdk_falls_back(tmp_path, monkeypatch):
         str(tmp_path), "claude-x", spec_module="invariex.specs.lost_update", api_key="sk-test"
     )
     assert isinstance(agent, DryRunAgent)
+
+
+def test_payload_json_is_valid_and_bounded():
+    import json
+
+    from invariex.agent.claude import _payload_json
+
+    small = {"ok": True, "content": "fine", "data": {"seen": {1, 2}}}
+    assert json.loads(_payload_json(small))["data"]["seen"] in ("{1, 2}", "{2, 1}")
+    big = {"ok": False, "content": 'q"\\' * 9000, "data": {"x": "y" * 9000}}
+    text = _payload_json(big, limit=8000)
+    assert len(text) <= 8000
+    parsed = json.loads(text)
+    assert parsed["truncated"] is True and "data" not in parsed
+    assert parsed["content"].endswith("...[truncated]")

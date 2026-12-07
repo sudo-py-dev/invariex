@@ -223,7 +223,7 @@ def race(
             events[i]["result"] = {"error": f"{type(e).__name__}: {e}"}
     live = [i for i, s in enumerate(socks) if s is not None]
     sel = selectors.DefaultSelector()
-    bufs: dict[int, bytes] = {i: b"" for i in live}
+    bufs: dict[int, bytes] = dict.fromkeys(live, b"")
     calls: list[int] = []
     try:
         for i in live:

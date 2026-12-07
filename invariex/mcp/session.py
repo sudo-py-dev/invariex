@@ -88,7 +88,7 @@ def _close(sess: HostSession) -> None:
     sess.closed = True  # refuse calls that fetched the session before it was retired
     try:
         sess.orch.store.close()
-    except Exception:  # pragma: no cover - best effort
+    except Exception:  # noqa: S110  # pragma: no cover - closing a retired session is best effort
         pass
 
 

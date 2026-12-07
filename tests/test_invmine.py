@@ -1,5 +1,7 @@
 import sys
 
+import pytest
+
 from invariex.checker import ConcurrencyModel
 from invariex.invmine import Samples, Tracer, check_candidates, infer, mine_run, predicate
 
@@ -74,3 +76,57 @@ def test_mine_run_traces_a_script(tmp_path):
     kinds = {(c["kind"], c["expr"]) for c in out["candidates"]}
     assert ("constant", "s['cap'] == 50") in kinds
     assert ("nonneg", "s['bal'] >= 0") in kinds
+
+
+def test_every_generated_expr_compiles_without_eval():
+    s = Samples()
+    a = Account()
+    for n in (5, 10, 1, 7, 3, 2, 9):
+        a.deposit(n)
+        snap = {"balance": a.balance, "limit": a.limit, "ops": a.ops, "free": a.free}
+        s.add("Account", id(a), {**snap, "mode": "open" if n % 2 else "busy"})
+    state = {"balance": 5, "limit": 100, "ops": 1, "free": 95, "mode": "open"}
+    for c in infer(s):
+        if c.stateful and c.expr:
+            assert isinstance(predicate(c)(state), bool), c.expr
+
+
+def test_non_finite_values_propose_nothing_and_do_not_crash():
+    s = Samples()
+    for i in range(6):
+        s.add("M", 1, {"nan": float("nan"), "inf": float("inf"), "n": i})
+    cands = infer(s)
+    assert not any("nan" in c.expr or "inf" in c.expr for c in cands)
+    for c in cands:
+        if c.stateful and c.expr:
+            predicate(c)({"n": 1})
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "__import__('os').system('true')",
+        "s['a'].__class__ == 1",
+        "().__class__.__bases__[0] == 1",
+        "s['a'] == 1 and s['b'] == 2",
+        "len(s) == 0",
+        "s[0] == 1",
+        "s['a'] == x",
+    ],
+)
+def test_untrusted_expr_is_rejected_not_executed(expr):
+    from invariex.invmine import Candidate
+
+    with pytest.raises(ValueError):
+        predicate(Candidate("x", "constant", "X", expr, 5))
+
+
+def test_compile_expr_shapes():
+    from invariex.invmine import compile_expr
+
+    st = {"a": 2, "b": 3}
+    assert compile_expr("s['a'] + s['b'] == 5")(st)
+    assert compile_expr("s['a'] in [1, 2]")(st)
+    assert compile_expr("s['a'] <= s['b']")(st)
+    assert not compile_expr("s['a'] >= s['b']")(st)
+    assert compile_expr("s['a'] == -2")({"a": -2})
