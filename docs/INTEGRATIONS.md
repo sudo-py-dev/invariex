@@ -59,7 +59,7 @@ invariex mcp
 # or, without installing, straight from PyPI with uv:
 uvx --from invariex invariex-mcp
 # or module form:
-python -m invariex.mcp
+python3 -m invariex.mcp
 ```
 
 The server reads repos under its working directory by default (the project the

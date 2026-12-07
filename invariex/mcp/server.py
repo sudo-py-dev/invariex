@@ -11,7 +11,7 @@ Methods: ``initialize``, ``notifications/initialized``, ``tools/list``,
 No API key is needed: the client's own model drives the hunt through the
 ``invariex_session_*`` tools (see :mod:`invariex.mcp.session`).
 
-Run it with ``invariex mcp`` or ``python -m invariex.mcp``.
+Run it with ``invariex mcp`` or ``python3 -m invariex.mcp``.
 """
 
 from __future__ import annotations
