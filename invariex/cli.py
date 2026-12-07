@@ -19,6 +19,7 @@ from dataclasses import replace
 
 from . import __version__
 from .config import DbConfig, Settings
+from .paths import safe_state_subdir
 
 
 def _settings(args: argparse.Namespace) -> Settings:
@@ -65,7 +66,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     )
     print(f"job {job.id} created (sha={job.repo_sha or 'working-tree'})")
     orch.run(job, spec_module=args.spec)
-    paths = orch.report(job, args.out)
+    paths = orch.report(job, args.out or str(safe_state_subdir(job.repo_path, "out", job.id)))
     print(f"status: {job.status}")
     leads = sum(1 for c in job.candidates if c.counterexample and not c.proven)
     print(
@@ -214,6 +215,64 @@ def _cmd_jobs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_import_legacy(args: argparse.Namespace) -> int:
+    from .legacy import LegacyError, import_legacy
+    from .store import Store
+
+    src = args.path or ".invariex/state.db"
+    store = Store(_settings(args).db)
+    try:
+        imported, skipped = import_legacy(src, store, overwrite=args.overwrite)
+    except LegacyError as e:
+        print(f"import-legacy: {e}", file=sys.stderr)
+        return 2
+    finally:
+        store.close()
+    print(f"imported {imported} job(s), skipped {skipped} (existing or unreadable) from {src}")
+    print("the old file was not modified; delete it yourself once you have checked the jobs")
+    return 0
+
+
+def _cmd_forget(args: argparse.Namespace) -> int:
+    from . import home
+    from .store import Store
+
+    chosen = [bool(args.job), bool(args.repo), args.all]
+    if sum(chosen) != 1:
+        print("forget: give exactly one of --job ID, --repo PATH, --all", file=sys.stderr)
+        return 2
+    if args.job:
+        store = Store(_settings(args).db)
+        try:
+            if store.load(args.job) is None:
+                print(f"no such job: {args.job}", file=sys.stderr)
+                return 2
+            store.delete(args.job)
+        finally:
+            store.close()
+        print(f"deleted job {args.job}")
+        return 0
+    if args.repo:
+        removed = home.forget_repo(args.repo)
+        print(f"deleted leads and reports for {args.repo}" if removed else "nothing stored")
+        return 0
+    if not args.yes:
+        print(
+            "forget --all deletes every job, lead and report; add --yes to confirm", file=sys.stderr
+        )
+        return 2
+    store = Store(_settings(args).db)
+    try:
+        ids = [row[0] for row in store.list_jobs()]
+        for jid in ids:
+            store.delete(jid)
+    finally:
+        store.close()
+    repos = home.forget_all_repos()
+    print(f"deleted {len(ids)} job(s)" + (" and all leads and reports" if repos else ""))
+    return 0
+
+
 def _cmd_report(args: argparse.Namespace) -> int:
     from .orchestrator import Orchestrator
     from .store import Store
@@ -225,7 +284,8 @@ def _cmd_report(args: argparse.Namespace) -> int:
         if not job:
             print(f"no such job: {args.job_id}", file=sys.stderr)
             return 2
-        paths = Orchestrator(store=store, settings=settings).report(job, args.out)
+        out = args.out or str(safe_state_subdir(job.repo_path, "out", job.id))
+        paths = Orchestrator(store=store, settings=settings).report(job, out)
     finally:
         store.close()
     print(f"reports: {paths['markdown']} , {paths['sarif']}")
@@ -257,7 +317,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--spec", help="offline: a built-in spec to check (dry-run agent)")
     s.add_argument("--budget", type=int, default=50, help="max model revisions per target")
     s.add_argument("--model", help="LLM model id (default from env)")
-    s.add_argument("--out", default=".invariex/out", help="report output dir")
+    s.add_argument("--out", help="report output dir (default: the per-user data folder)")
     s.add_argument(
         "--allow-unsandboxed",
         action="store_true",
@@ -329,9 +389,21 @@ def build_parser() -> argparse.ArgumentParser:
     j = sub.add_parser("jobs", help="list stored jobs")
     j.set_defaults(func=_cmd_jobs)
 
+    il = sub.add_parser("import-legacy", help="import jobs from an old .invariex/state.db")
+    il.add_argument("path", nargs="?", help="old database file (default .invariex/state.db)")
+    il.add_argument("--overwrite", action="store_true", help="replace jobs that already exist")
+    il.set_defaults(func=_cmd_import_legacy)
+
+    fg = sub.add_parser("forget", help="delete stored jobs, leads and reports")
+    fg.add_argument("--job", metavar="ID", help="delete one job")
+    fg.add_argument("--repo", metavar="PATH", help="delete leads and reports kept for a repo")
+    fg.add_argument("--all", action="store_true", help="delete everything invariex stored")
+    fg.add_argument("--yes", action="store_true", help="confirm --all")
+    fg.set_defaults(func=_cmd_forget)
+
     r = sub.add_parser("report", help="re-emit reports for a stored job")
     r.add_argument("job_id")
-    r.add_argument("--out", default=".invariex/out")
+    r.add_argument("--out", help="report output dir (default: the per-user data folder)")
     r.set_defaults(func=_cmd_report)
 
     m = sub.add_parser("mcp", help="run the MCP server over stdio")

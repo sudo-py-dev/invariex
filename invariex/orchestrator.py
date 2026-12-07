@@ -17,6 +17,7 @@ from .agent.dryrun import DryRunAgent
 from .checker import format_schedule
 from .config import Settings
 from .gitsafe import git_argv, git_env
+from .home import data_home
 from .models import Candidate, Finding, ImpactClass, Job, Phase
 from .paths import safe_out_dir, safe_state_subdir
 from .report import write_reports
@@ -309,5 +310,5 @@ class Orchestrator:
         return verdict.to_dict()
 
     def report(self, job: Job, out_dir: str) -> dict[str, str]:
-        bases = [job.repo_path, Path(self.settings.db.path).parent, Path.cwd()]
+        bases = [job.repo_path, Path(self.settings.db.path).parent, data_home(), Path.cwd()]
         return write_reports(job, safe_out_dir(out_dir, bases))

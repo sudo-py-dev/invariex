@@ -15,7 +15,7 @@ def test_removed_turso_settings_are_ignored():
     cfg = DbConfig.from_env(
         {"TURSO_DATABASE_URL": "libsql://db.turso.io", "TURSO_AUTH_TOKEN": "tok"}
     )
-    assert cfg == DbConfig()
+    assert cfg == DbConfig.from_env({})
 
 
 def test_settings_llm_availability():

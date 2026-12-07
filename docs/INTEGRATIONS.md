@@ -72,7 +72,9 @@ Optional environment variables (see `invariex/config.py`):
 - `INVARIEX_ALLOWED_ROOTS` - extra directories the server may scan.
 - `INVARIEX_MCP_TOOLS` - which tools `tools/list` advertises: `core` (default, the
   prove-it loop), `all`, or a comma list of tool names. Every tool stays callable.
-- `INVARIEX_DB_PATH` - directory for job files (one `<job_id>.json` per job).
+- `INVARIEX_HOME` - per-user data folder for job files, leads and reports (default: the
+  platform data directory, see the README). Nothing is written into the scanned repo.
+- `INVARIEX_DB_PATH` - directory for job files only (default `<home>/jobs`).
 - `ANTHROPIC_API_KEY` - *optional*, only for the autonomous `invariex_scan` and the
   CLI `scan`. Not needed for the host-driven tools above.
 

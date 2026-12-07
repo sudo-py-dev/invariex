@@ -62,11 +62,10 @@ def safe_out_dir(out: str | os.PathLike[str], bases: Iterable[str | os.PathLike[
 
 
 def safe_state_subdir(repo: str | os.PathLike[str], *parts: str) -> Path:
-    """`<repo>/.invariex/<parts>`, refusing a `.invariex` (or child) that escapes the repo."""
-    repo_p = Path(repo).resolve()
-    target = repo_p / ".invariex"
-    for part in parts:
-        target = target / part
-    if not _is_within(target.resolve(), repo_p):
-        raise PathNotAllowed(f"{target} resolves outside the repo (symlinked .invariex?)")
-    return target
+    """The per-user state folder for `repo` (never inside the repo), plus `parts`."""
+    from .home import repo_state_dir
+
+    try:
+        return repo_state_dir(repo, *parts)
+    except ValueError as e:
+        raise PathNotAllowed(str(e)) from e
