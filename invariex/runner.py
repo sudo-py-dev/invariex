@@ -17,10 +17,20 @@ from .sandbox import SandboxPolicy, SandboxUnavailable, run_sandboxed
 BUILTIN_PREFIX = "invariex.specs."
 
 _CHILD = r"""
-import importlib, json, random, sys
+import os, sys
+# The scanned repo is untrusted. `python3 -c` puts the working directory first on
+# sys.path, so a repo with an `invariex/` folder or a `json.py` would replace the real
+# module. Take the repo off the path and load invariex first; the repo is added last
+# (in _load), after the standard library and invariex, so it cannot shadow either.
+_REPO = os.getcwd()
+sys.path[:] = [p for p in sys.path if p not in ("", ".", "/work", _REPO)]
+import importlib, json, random
+import invariex
 
 def _load(name):
-    sys.path.insert(0, "/work")
+    for root in ("/work", _REPO):
+        if os.path.isdir(root) and root not in sys.path:
+            sys.path.append(root)
     return importlib.import_module(name)
 
 req = json.load(sys.stdin)

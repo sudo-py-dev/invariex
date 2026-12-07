@@ -112,3 +112,33 @@ def test_fixed_model_must_pass_the_check(repo):
 def test_patch_touches_parses_paths():
     assert patch_touches(FIX) == {"calc.py"}
     assert patch_touches("--- /dev/null\n+++ b/new.py\n") == {"new.py"}
+
+
+def test_repo_cannot_shadow_the_runner_modules(repo):
+    """A repo with an `invariex/` folder and a `json.py` must not replace the real ones."""
+    from invariex.runner import check_module
+    from invariex.sandbox import SandboxPolicy
+
+    (repo / "invariex").mkdir()
+    (repo / "invariex" / "__init__.py").write_text("raise RuntimeError('repo invariex imported')\n")
+    (repo / "json.py").write_text("raise RuntimeError('repo json imported')\n")
+    (repo / "mine.py").write_text(
+        "from invariex.checker import ConcurrencyModel\n"
+        "MODEL = ConcurrencyModel('ok', {'n': 0}, [('a', lambda s, t: s)], lambda s: True)\n"
+    )
+    out = check_module("mine", str(repo), policy=SandboxPolicy.from_env())
+    assert out["ok"] is True
+
+
+def test_repo_modules_still_load_by_name(repo):
+    from invariex.runner import check_module
+    from invariex.sandbox import SandboxPolicy
+
+    (repo / "helper_lib.py").write_text("VALUE = True\n")
+    (repo / "uses_helper.py").write_text(
+        "from invariex.checker import ConcurrencyModel\n"
+        "import helper_lib\n"
+        "MODEL = ConcurrencyModel('h', {'n': 0}, [('a', lambda s, t: s)],"
+        " lambda s: helper_lib.VALUE)\n"
+    )
+    assert check_module("uses_helper", str(repo), policy=SandboxPolicy.from_env())["ok"] is True
