@@ -1,6 +1,7 @@
 import dataclasses
-import sys
 from pathlib import Path
+
+from conftest import failing_repro
 
 from invariex.agent import Collector, InvestigationResult, Lead, ReproSpec
 from invariex.models import Phase
@@ -97,15 +98,15 @@ class _MultiAgent:
         return InvestigationResult(leads=self._leads, revisions=self._revisions)
 
 
-def _fail_cmd():
-    return f"{sys.executable} -c 'raise SystemExit(\"AssertionError: x\")'"
+def _fail_cmd(store):
+    return failing_repro(Path(store.config.path).parent)
 
 
 def test_each_counterexample_is_triaged_independently(store, settings):
     orch = Orchestrator(store=store, settings=settings)
     job = orch.create_job(repo_path=str(Path(store.config.path).parent), hint="x")
     leads = [
-        Lead(_ce((0, "a"), (1, "b")), repro=ReproSpec(_fail_cmd())),
+        Lead(_ce((0, "a"), (1, "b")), repro=ReproSpec(_fail_cmd(store))),
         Lead(_ce((0, "c"), (1, "d"))),  # no repro: stays a lead
     ]
     orch.run(job, agent=_MultiAgent(leads, [{"reason": "misread"}]))
@@ -150,7 +151,9 @@ def test_candidate_state_round_trips_through_the_store(store, settings):
     job = orch.create_job(repo_path=str(Path(store.config.path).parent), hint="x")
     orch.run(
         job,
-        agent=_MultiAgent([Lead(_ce((0, "a")), repro=ReproSpec(_fail_cmd()))], [{"reason": "r"}]),
+        agent=_MultiAgent(
+            [Lead(_ce((0, "a")), repro=ReproSpec(_fail_cmd(store)))], [{"reason": "r"}]
+        ),
     )
     again = store.load(job.id)
     assert again.candidates[0].revision_log == [{"reason": "r"}]

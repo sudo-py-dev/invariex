@@ -279,6 +279,8 @@ class Orchestrator:
             repro.command,
             runs=self.settings.repro_runs,
             policy=self.settings.sandbox,
+            test_path=repro.test_path,
+            strict=True,
         )
         if not verdict.ok:
             cand.proof_note = f"reproduction rejected: {verdict.reason}"

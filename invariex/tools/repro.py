@@ -28,6 +28,7 @@ from ..sandbox import (
 )
 from .base import Tool, ToolResult, register
 from .fs import _resolve
+from .repro_link import failure_problem, link_to_repo
 
 
 def runner_available(prog: str, workdir: str) -> bool:
@@ -180,6 +181,9 @@ class ReproVerdict:
     ok: bool
     reason: str
     runs: list[dict] = field(default_factory=list)  # [{returncode, signature}]
+    # Does the test use repo code? True yes, False no, None not checked (not strict, or
+    # a language the gate cannot read). It never turns a False into a pass.
+    linked: bool | None = None
 
 
 _FAIL_LINE = re.compile(r"assert|error|fail|panic|exception|traceback", re.I)
@@ -197,14 +201,26 @@ def _signature(returncode: int, output: str) -> str:
     return f"{returncode}:{pick}"
 
 
+def _is_syntax(output: str) -> bool:
+    """A syntax or indentation error is never a reproduction, strict or not."""
+    return bool(re.search(r"SyntaxError|IndentationError|TabError", output))
+
+
 def verify_repro(
     workdir: str,
     command: str,
     runs: int = 3,
     timeout: int = 300,
     policy: SandboxPolicy | None = None,
+    *,
+    test_path: str = "",
+    strict: bool = False,
 ) -> ReproVerdict:
     """The prove-it gate: the command must fail, identically, on every run.
+
+    With `strict=True` (what the scan uses) it also requires the failure to be a test
+    failure, not a syntax or collection error or a bare exit code, and the test to
+    import or name repo code (see `tools/repro_link.py`).
 
     A reproduction counts only if it fails on the current (unmodified) code, the
     runner exists, it does not time out, and the failure is the same each time.
@@ -219,6 +235,11 @@ def verify_repro(
         return ReproVerdict(False, "empty reproduction command")
     if not runner_available(argv[0], workdir):
         return ReproVerdict(False, f"test runner '{argv[0]}' is not installed")
+    linked: bool | None = None
+    if strict:
+        linked, why = link_to_repo(workdir, argv, test_path)
+        if linked is False:
+            return ReproVerdict(False, f"reproduction is not tied to the repo: {why}", [], False)
     policy = replace(policy or SandboxPolicy.from_env(), timeout=timeout)
     results: list[dict] = []
     for i in range(runs):
@@ -226,30 +247,41 @@ def verify_repro(
             # A fresh throwaway copy per run: nothing one run writes can affect the next.
             proc = run_sandboxed(argv, workdir, policy, programs=_programs(argv[0]))
         except SandboxUnavailable as e:
-            return ReproVerdict(False, f"refusing to run untrusted code: {e}", results)
+            return ReproVerdict(False, f"refusing to run untrusted code: {e}", results, linked)
         if proc.timed_out:
-            return ReproVerdict(False, f"run {i + 1} timed out after {timeout}s", results)
+            return ReproVerdict(False, f"run {i + 1} timed out after {timeout}s", results, linked)
         if why := proc.resource_killed:
             # The sandbox killed it, not the bug: a budget overrun proves nothing.
-            return ReproVerdict(False, f"run {i + 1} {why}", results)
+            return ReproVerdict(False, f"run {i + 1} {why}", results, linked)
         if PLACEHOLDER_MARKER in proc.output:
             return ReproVerdict(
-                False, "the test still contains the unfinished scaffold placeholder", results
+                False,
+                "the test still contains the unfinished scaffold placeholder",
+                results,
+                linked,
             )
         if proc.returncode == 0:
             return ReproVerdict(
-                False, f"run {i + 1} passed: it does not fail on the current code", results
+                False, f"run {i + 1} passed: it does not fail on the current code", results, linked
             )
         if why := setup_error(proc.returncode, proc.output):
             # The sandbox could not run it (missing runtime or dependency): no evidence.
             return ReproVerdict(
-                False, f"run {i + 1}: environment error, not a reproduction ({why})", results
+                False,
+                f"run {i + 1}: environment error, not a reproduction ({why})",
+                results,
+                linked,
             )
+        if bad := failure_problem(proc.output) if strict or _is_syntax(proc.output) else "":
+            return ReproVerdict(False, f"run {i + 1}: {bad}", results, linked)
         sig = _signature(proc.returncode, proc.output)
         results.append({"returncode": proc.returncode, "signature": sig})
     if len({r["signature"] for r in results}) != 1:
-        return ReproVerdict(False, "failure differs between runs (non-deterministic)", results)
-    return ReproVerdict(True, f"failed identically on {runs} runs", results)
+        return ReproVerdict(
+            False, "failure differs between runs (non-deterministic)", results, linked
+        )
+    note = "" if linked is not None or not strict else " (use of repo code not checked)"
+    return ReproVerdict(True, f"failed identically on {runs} runs{note}", results, linked)
 
 
 def copy_workspace(src: str) -> str:
