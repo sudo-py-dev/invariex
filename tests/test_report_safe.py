@@ -89,3 +89,9 @@ def test_line_starts_that_make_blocks_are_escaped():
     out = safe.text("intro\n===\n1) item\n2. item\n- item")
     for line in out.split("\n")[1:]:
         assert line.startswith("\\"), line
+
+
+def test_model_text_cannot_write_an_html_entity():
+    out = safe.text("&lt;script&gt; &#35; &amp;")
+    assert out == "&amp;lt;script&amp;gt; &amp;#35; &amp;amp;"
+    assert safe.text("a & b", one_line=True) == "a &amp; b"

@@ -20,6 +20,7 @@ def text(value: object, *, one_line: bool = False) -> str:
     if one_line:
         s = " ".join(s.split())
     s = s.replace("\\", "\\\\")
+    s = s.replace("&", "&amp;")  # so model text cannot write an entity such as &lt; or &#35;
     s = s.replace("<", "&lt;").replace(">", "&gt;")
     for ch in "[]!`*_|":
         s = s.replace(ch, "\\" + ch)

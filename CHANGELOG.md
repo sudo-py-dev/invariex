@@ -71,6 +71,10 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   by other users.
 - `forget --job` also deletes that job's report folder and works on an unreadable job
   file; `forget --all --yes` also removes unreadable job files and leftover temp files.
+- Reports written to an explicit `--out` folder are now `0600`, and the folders invariex
+  creates for them `0700`, like the rest of its output. Another user or a container running
+  under a different uid can no longer read them; change the mode afterwards if you share them.
+- Markdown reports escape `&`, so model text cannot write an HTML entity such as `&lt;`.
 - The Markdown report treats a carriage return as a line break, so model text such as
   `"ok\r# Heading"` can no longer start a heading.
 - The prove-it gate no longer accepts any command that exits non-zero. A scan now rejects
