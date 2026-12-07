@@ -61,6 +61,11 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   description, paths, notes and the repro command are now escaped (`report/safe.py`),
   and the reproduce block uses a fence the command cannot close. SARIF and the
   CodeHawk JSON are not changed in this entry.
+- Git calls on a scanned directory no longer run programs named in that directory's own
+  git config. `mine_history` ran `git show` with the repo's `.git/config` in force, so a
+  `diff.<driver>.textconv` entry could run a command on the host. Every git call on
+  analyzed code now goes through `invariex.gitsafe`: no text converter or external diff,
+  filesystem monitor, hooks, pager or ssh command, and no user or system git config.
 - A reproduction that runs on the host now runs in the sandbox on the first try.
   Runtimes on PATH outside the system dirs (node under `~/.local` or nvm) are mounted
   read-only: the install folder when it is a toolchain with no credentials, else only

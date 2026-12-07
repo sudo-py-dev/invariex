@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .gitsafe import NO_HELPERS, git_argv, git_env
 from .variants import CODE_EXTS, MAX_MATCHES, Variant, _files, regex_from_snippet
 
 # Words in a commit subject or body that mark a concurrency fix, and the signal kind they name.
@@ -66,7 +67,8 @@ class SkipMark:
 def _git(repo: Path, *args: str, timeout: int = 20) -> str | None:
     try:
         p = subprocess.run(
-            ["git", "-C", str(repo), *args],
+            git_argv(str(repo), *args),
+            env=git_env(),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -208,7 +210,9 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 
 def removed_blocks(repo: str, sha: str) -> list[tuple[str, int, str]]:
     """(file, first line, text) for each run of removed lines in a commit's diff."""
-    out = _git(Path(repo), "show", "--no-color", "-U0", "--pretty=format:", sha, timeout=30)
+    out = _git(
+        Path(repo), "show", *NO_HELPERS, "--no-color", "-U0", "--pretty=format:", sha, timeout=30
+    )
     if not out:
         return []
     blocks: list[tuple[str, int, str]] = []

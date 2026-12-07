@@ -16,6 +16,7 @@ from .agent import Agent, Lead, PatchSpec, ReproSpec, build_agent
 from .agent.dryrun import DryRunAgent
 from .checker import format_schedule
 from .config import Settings
+from .gitsafe import git_argv, git_env
 from .models import Candidate, Finding, ImpactClass, Job, Phase
 from .paths import safe_out_dir, safe_state_subdir
 from .report import write_reports
@@ -28,7 +29,8 @@ from .tools.repro import verify_fix, verify_repro
 def _git_sha(repo_path: str) -> str:
     try:
         out = subprocess.run(
-            ["git", "-C", repo_path, "rev-parse", "HEAD"],
+            git_argv(repo_path, "rev-parse", "HEAD"),
+            env=git_env(),
             capture_output=True,
             text=True,
             timeout=10,

@@ -16,6 +16,7 @@ import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from ..gitsafe import git_argv, git_env
 from ..harness import PLACEHOLDER_MARKER
 from ..sandbox import (
     SandboxPolicy,
@@ -349,10 +350,16 @@ def verify_fix(
     work = copy_workspace(repo)
     try:
         for flag in ("--check", None):
-            cmd = ["git", "apply", "--whitespace=nowarn", str(patch)]
+            args = ["apply", "--whitespace=nowarn", str(patch)]
             if flag:
-                cmd.insert(2, flag)
-            proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
+                args.insert(1, flag)
+            proc = subprocess.run(
+                git_argv(work, *args),
+                env=git_env(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
             if proc.returncode != 0:
                 return FixVerdict("failed", f"patch does not apply: {proc.stderr.strip()[-300:]}")
         argv = split_command(repro_command)
