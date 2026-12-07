@@ -5,6 +5,10 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
 
 ## [Unreleased]
 
+### Added
+
+- New target signal `unguarded-check-act`: in files that use threads, a test on shared state (`k in D`, `D.get(k) is None`, `len(D) >= n`, or a same-file helper that tests it) followed by a change to the same state (`D[k] = v`, `add`, `append`, `pop`, or a helper) with no lock held across both. It is a lead for review, not proof.
+
 ## [0.2.0] - 2026-12-07
 
 Breaking while pre-1.0: job state moved out of the repo and off libSQL, and the `libsql`
