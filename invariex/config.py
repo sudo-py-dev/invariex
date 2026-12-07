@@ -11,7 +11,6 @@ Job state is one JSON file per job in a directory (see ``invariex.store``).
 Environment variables
 ----------------------
 ``INVARIEX_HOME``               per-user data folder (see ``invariex.home``)
-``INVARIEX_DB_PATH``            directory for job files (default ``<home>/jobs``)
 ``ANTHROPIC_API_KEY``     CLI/autonomous scan only: enables the API-driven agent (else
                           the dry-run agent). Not needed over MCP, where the client drives.
 ``INVARIEX_MODEL``              default LLM model id
@@ -55,7 +54,7 @@ class DbConfig:
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> DbConfig:
         env = dict(os.environ if env is None else env)
-        return cls(path=env.get("INVARIEX_DB_PATH") or str(data_home(env) / "jobs"))
+        return cls(path=str(data_home(env) / "jobs"))
 
 
 @dataclass(frozen=True)

@@ -280,7 +280,7 @@ invariex writes nothing into the repo it scans. Its files live in one per-user d
 
 `INVARIEX_HOME` overrides it. Inside: `jobs/<job_id>.json` (one file per job, written
 atomically) and `repos/<name>-<hash>/` (leads, traces and reports for one scanned repo).
-`INVARIEX_DB_PATH` or `--db` moves just the job directory; `--out` picks a report folder.
+`--out` picks a report folder.
 Folders invariex creates are `0700` and job files `0600` on POSIX systems; Windows does
 not enforce these modes. There is no database server and no network setting.
 

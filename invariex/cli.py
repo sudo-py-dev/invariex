@@ -18,20 +18,16 @@ import sys
 from dataclasses import replace
 
 from . import __version__
-from .config import DbConfig, Settings
+from .config import Settings
 from .paths import safe_state_subdir
 
 
 def _settings(args: argparse.Namespace) -> Settings:
     base = Settings.from_env()
-    db = base.db
-    if getattr(args, "db", None):
-        # An explicit --db directory overrides INVARIEX_DB_PATH.
-        db = DbConfig(path=args.db)
     sandbox = base.sandbox
     if getattr(args, "allow_unsandboxed", False):
         sandbox = replace(sandbox, allow_unsandboxed=True)
-    return replace(base, db=db, sandbox=sandbox)
+    return replace(base, sandbox=sandbox)
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
@@ -289,7 +285,6 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="invariex", description="invariex: neurosymbolic bug hunter")
     p.add_argument("--version", action="version", version=f"invariex {__version__}")
-    p.add_argument("--db", help="directory for job files (overrides INVARIEX_DB_PATH)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("scan", help="scan a repo for concurrency/distributed bugs")

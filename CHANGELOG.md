@@ -14,10 +14,11 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   `--out` still works. Existing `<repo>/.invariex` folders are left where they are.
 - Job state is one JSON file per job (`<job_id>.json`) instead of a libSQL database. A
   write goes to a temporary file and is renamed into place; files are `0600` and the
-  directory `0700` (POSIX). The `libsql` dependency and the `TURSO_DATABASE_URL`,
-  `TURSO_AUTH_TOKEN`, `INVARIEX_DB_SYNC` and `INVARIEX_DB_ENCRYPTION_KEY` settings are
-  removed. `INVARIEX_DB_PATH` and `--db` now name a directory (default `<data folder>/jobs`).
-  Job ids must match `[A-Za-z0-9_-]{1,64}`. Jobs saved in an old `state.db` are not read.
+  directory `0700` (POSIX). Removed: the `libsql` dependency, the `TURSO_DATABASE_URL`,
+  `TURSO_AUTH_TOKEN`, `INVARIEX_DB_SYNC`, `INVARIEX_DB_ENCRYPTION_KEY` and
+  `INVARIEX_DB_PATH` settings and the `--db` flag. Job files live in the data folder
+  (`INVARIEX_HOME` moves it). Job ids must match `[A-Za-z0-9_-]{1,64}`. Jobs saved in an
+  old `state.db` are not read.
 
 ### Added
 - `invariex forget` (`--job ID`, `--repo PATH`, `--all --yes`) deletes stored jobs, leads

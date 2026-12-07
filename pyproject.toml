@@ -12,7 +12,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [{ name = "sudo-py-dev" }]
-keywords = ["formal-methods", "concurrency", "bug-finding", "race-detection", "free-threading", "lean", "llm", "sarif", "mcp", "turso"]
+keywords = ["formal-methods", "concurrency", "bug-finding", "race-detection", "free-threading", "lean", "llm", "sarif", "mcp"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
