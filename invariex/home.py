@@ -49,15 +49,40 @@ def data_home(env: dict[str, str] | None = None, platform: str | None = None) ->
     return Path.home() / ".local" / "state" / "invariex"
 
 
-def make_private_dir(path: Path) -> Path:
-    """Create ``path`` (and parents); a directory this call creates is ``0700``."""
-    created = [p for p in (path, *path.parents) if not p.exists()]
-    path.mkdir(parents=True, exist_ok=True)
-    for p in created:
+def make_private_dir(path: str | os.PathLike[str]) -> Path:
+    """Create ``path`` (and parents); a directory this call creates is ``0700``.
+
+    Each directory is created with that mode, so it is never readable by others, even
+    for a moment. Directories that already exist are left as they are.
+    """
+    path = Path(path)
+    missing = [p for p in (path, *path.parents) if not p.exists()]
+    for p in reversed(missing):
         try:
-            os.chmod(p, 0o700)
+            os.mkdir(p, 0o700)
+        except FileExistsError:
+            continue
+        try:
+            os.chmod(p, 0o700)  # the umask may have cleared bits; never widens them
         except OSError:  # Windows ignores POSIX modes
             pass
+    if not path.is_dir():
+        raise NotADirectoryError(str(path))
+    return path
+
+
+def write_private(path: str | os.PathLike[str], text: str) -> Path:
+    """Write ``text`` to ``path`` as a ``0600`` file, creating private parent folders."""
+    path = Path(path)
+    make_private_dir(path.parent)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        try:
+            os.fchmod(f.fileno(), 0o600)  # an existing file keeps its old mode otherwise
+        except (AttributeError, OSError):  # no fchmod on Windows
+            pass
+        f.write(text)
     return path
 
 
@@ -79,9 +104,8 @@ def repo_state_dir(repo: str | os.PathLike[str], *parts: str) -> Path:
     return target
 
 
-def forget_repo(repo: str | os.PathLike[str]) -> bool:
-    """Delete the leads and reports kept for one repo. True if something was removed."""
-    d = data_home() / "repos" / repo_key(repo)
+def _remove(d: Path) -> bool:
+    """Delete a folder we own (a symlink is removed, never followed). True if removed."""
     if d.is_symlink():
         d.unlink()
         return True
@@ -89,15 +113,18 @@ def forget_repo(repo: str | os.PathLike[str]) -> bool:
         shutil.rmtree(d)
         return True
     return False
+
+
+def forget_repo(repo: str | os.PathLike[str]) -> bool:
+    """Delete the leads and reports kept for one repo. True if something was removed."""
+    return _remove(data_home() / "repos" / repo_key(repo))
+
+
+def forget_job_reports(repo: str | os.PathLike[str], job_id: str) -> bool:
+    """Delete the report folder of one job. True if something was removed."""
+    return _remove(repo_state_dir(repo, "out", job_id))
 
 
 def forget_all_repos() -> bool:
     """Delete the leads and reports kept for every repo. True if something was removed."""
-    d = data_home() / "repos"
-    if d.is_symlink():
-        d.unlink()
-        return True
-    if d.is_dir():
-        shutil.rmtree(d)
-        return True
-    return False
+    return _remove(data_home() / "repos")

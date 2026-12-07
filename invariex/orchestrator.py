@@ -17,7 +17,7 @@ from .agent.dryrun import DryRunAgent
 from .checker import format_schedule
 from .config import Settings
 from .gitsafe import git_argv, git_env
-from .home import data_home
+from .home import data_home, write_private
 from .models import Candidate, Finding, ImpactClass, Job, Phase
 from .paths import safe_out_dir, safe_state_subdir
 from .report import write_reports
@@ -265,14 +265,12 @@ class Orchestrator:
         trace = cand.counterexample.get("trace") if cand.counterexample else None
         if trace:
             lead = safe_state_subdir(job.repo_path, "leads") / f"{cand.id}.trace.json"
-            lead.parent.mkdir(parents=True, exist_ok=True)
-            lead.write_text(json.dumps(trace, indent=2), encoding="utf-8")
+            write_private(lead, json.dumps(trace, indent=2))
             cand.lead_trace_path = str(lead)
         replay = cand.counterexample.get("replay") if cand.counterexample else None
         if replay:
             rp = safe_state_subdir(job.repo_path, "leads") / f"{cand.id}.replay.json"
-            rp.parent.mkdir(parents=True, exist_ok=True)
-            rp.write_text(json.dumps(replay, indent=2, default=repr), encoding="utf-8")
+            write_private(rp, json.dumps(replay, indent=2, default=repr))
             cand.lead_replay_path = str(rp)
         if repro is None or not repro.command.strip():
             cand.proof_note = "no reproduction test: model counterexample only"

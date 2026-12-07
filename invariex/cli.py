@@ -213,7 +213,7 @@ def _cmd_jobs(args: argparse.Namespace) -> int:
 
 def _cmd_forget(args: argparse.Namespace) -> int:
     from . import home
-    from .store import Store
+    from .store import Store, StoreError
 
     chosen = [bool(args.job), bool(args.repo), args.all]
     if sum(chosen) != 1:
@@ -222,13 +222,22 @@ def _cmd_forget(args: argparse.Namespace) -> int:
     if args.job:
         store = Store(_settings(args).db)
         try:
-            if store.load(args.job) is None:
+            if not store.exists(args.job):
                 print(f"no such job: {args.job}", file=sys.stderr)
                 return 2
+            # The record names the repo its reports are kept under. An unreadable record
+            # is still deleted; its reports then go with `forget --repo` or `--all`.
+            try:
+                job = store.load(args.job)
+            except StoreError:
+                job = None
             store.delete(args.job)
         finally:
             store.close()
-        print(f"deleted job {args.job}")
+        reports = job is not None and home.forget_job_reports(job.repo_path, args.job)
+        print(f"deleted job {args.job}" + (" and its reports" if reports else ""))
+        if job is None:
+            print("the job file was unreadable; its reports, if any, were kept", file=sys.stderr)
         return 0
     if args.repo:
         removed = home.forget_repo(args.repo)
@@ -241,13 +250,11 @@ def _cmd_forget(args: argparse.Namespace) -> int:
         return 2
     store = Store(_settings(args).db)
     try:
-        ids = [row[0] for row in store.list_jobs()]
-        for jid in ids:
-            store.delete(jid)
+        count = store.delete_all()  # unreadable job files too, not just the listable ones
     finally:
         store.close()
     repos = home.forget_all_repos()
-    print(f"deleted {len(ids)} job(s)" + (" and all leads and reports" if repos else ""))
+    print(f"deleted {count} job(s)" + (" and all leads and reports" if repos else ""))
     return 0
 
 
