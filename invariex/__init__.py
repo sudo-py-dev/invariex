@@ -11,4 +11,4 @@ per-language repro harnesses) are invoked behind clean interfaces and degrade
 gracefully when they are not installed.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
