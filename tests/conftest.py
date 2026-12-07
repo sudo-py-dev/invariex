@@ -14,8 +14,8 @@ from invariex.store import Store
 
 @pytest.fixture
 def store(tmp_path):
-    """A local libSQL store on a throwaway file."""
-    s = Store(DbConfig(path=str(tmp_path / "state.db")))
+    """A job store in a throwaway directory."""
+    s = Store(DbConfig(path=str(tmp_path / "jobs")))
     yield s
     s.close()
 
@@ -25,7 +25,7 @@ def settings(tmp_path):
     # Read the sandbox policy from the env the autouse fixture set (unsandboxed opt-in),
     # not the default, which only works on hosts that happen to have bubblewrap.
     return Settings(
-        db=DbConfig(path=str(tmp_path / "state.db")),
+        db=DbConfig(path=str(tmp_path / "jobs")),
         model="test-model",
         sandbox=SandboxPolicy.from_env(),
     )

@@ -24,7 +24,7 @@ def test_scan_without_key_or_spec_refuses(tmp_path, capsys, monkeypatch):
     rc = main(
         [
             "--db",
-            str(tmp_path / "state.db"),
+            str(tmp_path / "jobs"),
             "scan",
             str(tmp_path),
             "--out",
@@ -40,7 +40,7 @@ def test_scan_without_key_or_spec_refuses(tmp_path, capsys, monkeypatch):
 
 def test_scan_dry_run_report_names_no_model(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    db = tmp_path / "state.db"
+    db = tmp_path / "jobs"
     rc = main(
         [
             "--db",
@@ -62,7 +62,7 @@ def test_scan_dry_run_report_names_no_model(tmp_path, capsys, monkeypatch):
 
 
 def test_scan_dry_run_reports_lead_not_finding(tmp_path, capsys):
-    db = tmp_path / "state.db"
+    db = tmp_path / "jobs"
     rc = main(
         [
             "--db",
@@ -85,7 +85,7 @@ def test_scan_dry_run_reports_lead_not_finding(tmp_path, capsys):
 
 
 def test_jobs_lists_after_scan(tmp_path, capsys):
-    db = tmp_path / "state.db"
+    db = tmp_path / "jobs"
     main(["--db", str(db), "scan", str(tmp_path), "--spec", "invariex.specs.lost_update"])
     capsys.readouterr()
     assert main(["--db", str(db), "jobs"]) == 0
@@ -93,7 +93,7 @@ def test_jobs_lists_after_scan(tmp_path, capsys):
 
 
 def test_report_unknown_job(tmp_path, capsys):
-    db = tmp_path / "state.db"
+    db = tmp_path / "jobs"
     assert main(["--db", str(db), "report", "job_missing"]) == 2
 
 
