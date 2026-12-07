@@ -40,6 +40,11 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   touches the repo; it does not prove the bug is the one claimed. Only `verify_fix`
   (the fix flips fail to pass) shows that. `verify_repro` keeps its old behavior unless
   called with `strict=True`, except that a syntax error is always rejected.
+- The sandboxed runner no longer lets the scanned repo replace its own modules. The child
+  ran `python3 -c` with the repo first on `sys.path`, so a repo with an `invariex/` folder
+  or a `json.py` broke the run ("No module named invariex.differential") and could change
+  what it reported. The repo is now taken off the path, `invariex` is imported first, and
+  the repo is added last, so repo models and helpers still load by name.
 - A reproduction that runs on the host now runs in the sandbox on the first try.
   Runtimes on PATH outside the system dirs (node under `~/.local` or nvm) are mounted
   read-only: the install folder when it is a toolchain with no credentials, else only
