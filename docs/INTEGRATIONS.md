@@ -72,8 +72,7 @@ Optional environment variables (see `invariex/config.py`):
 - `INVARIEX_ALLOWED_ROOTS` - extra directories the server may scan.
 - `INVARIEX_MCP_TOOLS` - which tools `tools/list` advertises: `core` (default, the
   prove-it loop), `all`, or a comma list of tool names. Every tool stays callable.
-- `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` - store jobs in a remote Turso
-  database instead of a local file. Add `INVARIEX_DB_SYNC=1` for an embedded replica.
+- `INVARIEX_DB_PATH` - directory for job files (one `<job_id>.json` per job).
 - `ANTHROPIC_API_KEY` - *optional*, only for the autonomous `invariex_scan` and the
   CLI `scan`. Not needed for the host-driven tools above.
 

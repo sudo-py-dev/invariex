@@ -1,37 +1,21 @@
 from invariex.config import DbConfig, Settings
 
 
-def test_local_mode_by_default():
+def test_default_path_is_a_directory_of_job_files():
     cfg = DbConfig.from_env({})
-    assert cfg.mode == "local"
-    assert "local libSQL" in cfg.describe
+    assert cfg.path.endswith("jobs")
+    assert "job files" in cfg.describe
 
 
-def test_remote_mode_when_url_set():
+def test_db_path_env_overrides_default():
+    assert DbConfig.from_env({"INVARIEX_DB_PATH": "/x/y"}).path == "/x/y"
+
+
+def test_removed_turso_settings_are_ignored():
     cfg = DbConfig.from_env(
         {"TURSO_DATABASE_URL": "libsql://db.turso.io", "TURSO_AUTH_TOKEN": "tok"}
     )
-    assert cfg.mode == "remote"
-    assert cfg.auth_token == "tok"
-    assert "remote Turso" in cfg.describe
-
-
-def test_embedded_replica_when_sync_truthy():
-    cfg = DbConfig.from_env(
-        {
-            "TURSO_DATABASE_URL": "libsql://db.turso.io",
-            "TURSO_AUTH_TOKEN": "tok",
-            "INVARIEX_DB_SYNC": "true",
-        }
-    )
-    assert cfg.mode == "embedded-replica"
-    assert cfg.embedded_replica is True
-    assert "embedded replica" in cfg.describe
-
-
-def test_sync_without_url_stays_local():
-    cfg = DbConfig.from_env({"INVARIEX_DB_SYNC": "1"})
-    assert cfg.mode == "local"
+    assert cfg == DbConfig()
 
 
 def test_settings_llm_availability():

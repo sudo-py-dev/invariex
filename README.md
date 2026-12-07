@@ -42,7 +42,7 @@ intent  →  check  →  triage  →  prove  →  fix
 - **Honest bounds** - every finding states its checked bound; never a false "proven everywhere".
 - **Language-agnostic core** - reasons over an abstract interleaving model, not source text.
 - **Driveable anywhere** - CLI, MCP server, or importable library.
-- **Resumable** - job state in libSQL/Turso (local, remote, or embedded replica).
+- **Resumable** - job state is one JSON file per job, written atomically, owner-only.
 
 </td><td width="50%" valign="top">
 
@@ -61,7 +61,7 @@ intent  →  check  →  triage  →  prove  →  fix
 </td></tr>
 </table>
 
-> **Status:** alpha. The orchestrator, Turso-backed job store, agent tool-use
+> **Status:** alpha. The orchestrator, JSON job store, agent tool-use
 > loop, bounded checker, prove-it gate, SARIF/Markdown reporting, and the MCP
 > server all run today. Formal lowering (code → model) and language-specific repro
 > harnesses are wired as optional, gracefully-degrading backends.
@@ -136,7 +136,7 @@ always matches the tag it was built from.
 
 ## Optional dependencies
 
-Only `libsql` is a hard dependency. Everything below is optional. When one is
+There are no hard dependencies. Everything below is optional. When one is
 missing, invariex says so (a "not installed", "SKIPPED" or "UNAVAILABLE" result)
 or falls back to something else. It never reports a pass because a tool was absent.
 
@@ -268,15 +268,14 @@ will fail by design).
 Found a way out of the sandbox? Please report it privately: see
 [SECURITY.md](https://github.com/sudo-py-dev/invariex/blob/main/SECURITY.md).
 
-### Storage (Turso / libSQL)
+### Storage
 
-Job state lives in libSQL. Three modes, chosen by environment, no code change:
-
-| Mode | How |
-|---|---|
-| Local file *(default)* | nothing to set |
-| Remote Turso | `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` |
-| Embedded replica | the above **+** `INVARIEX_DB_SYNC=1` |
+Job state is one `<job_id>.json` file per job in a directory (default `.invariex/jobs`,
+override with `INVARIEX_DB_PATH` or `--db`). A write goes to a temporary file and is
+renamed into place, so a crash leaves the old record or the new one. Files are `0600` and
+the directory `0700` on POSIX systems; on Windows these modes are not enforced. There is no
+database server and no network setting. Job files from the earlier libSQL store
+(`state.db`) are not read.
 
 ## 📏 Proof on real bugs
 
@@ -337,7 +336,7 @@ invariex/
   config.py        env-driven Settings + DbConfig (local / remote / replica)
   models.py        Job, Candidate, Finding, Severity, ImpactClass, Phase
   serialize.py     domain <-> JSON wire format
-  store.py         resumable job store on libSQL / Turso
+  store.py         resumable job store, one JSON file per job
   checker.py       dependency-free bounded interleaving enumerator: symmetry reduction,
                    minimal (fewest-preemption) traces, preemption bounding, PCT,
                    weak-fairness livelock search, `reachable` vacuity properties
