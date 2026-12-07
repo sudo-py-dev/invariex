@@ -29,6 +29,7 @@ pytestmark = pytest.mark.sandbox
 
 needs_bwrap = pytest.mark.skipif(not _probe_bwrap(), reason="bubblewrap not usable here")
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="bind mounts are Linux-only")
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="runs a POSIX shell script")
 BW = SandboxPolicy(backend="bwrap", timeout=30)
 NONE = SandboxPolicy(backend="none", allow_unsandboxed=True, timeout=30)
 
@@ -83,6 +84,7 @@ def test_real_failures_are_not_environment_errors(output):
     assert setup_error(0, "sh: 1: node: not found") == ""
 
 
+@posix_only
 def test_run_test_reports_env_error_instead_of_fail(tmp_path):
     res = RunTest(str(tmp_path), NONE).run("sh -c 'echo \"sh: 1: node: not found\" >&2; exit 127'")
     assert not res.ok
@@ -91,12 +93,18 @@ def test_run_test_reports_env_error_instead_of_fail(tmp_path):
 
 
 def test_gate_rejects_a_missing_dependency(tmp_path):
-    cmd = f'{sys.executable} -c "raise ModuleNotFoundError(\\"No module named \'zz\'\\")"'
-    v = verify_repro(str(tmp_path), cmd, runs=1)
+    # A script file, not `-c`: nested quotes in a -c string break under the Windows shell.
+    script = tmp_path / "missing_dep.py"
+    script.write_text("raise ModuleNotFoundError(\"No module named 'zz'\")\n")
+    cmd = f'"{sys.executable}" "{script}"'
+    # An explicit policy: this file opts out of the unsandboxed test default, and macOS
+    # and Windows runners have no bubblewrap, so the default would refuse to run at all.
+    v = verify_repro(str(tmp_path), cmd, runs=1, policy=NONE)
     assert not v.ok
     assert "environment error" in v.reason
 
 
+@posix_only
 def test_runner_given_as_a_path_in_the_repo_is_found(tmp_path):
     _exe(tmp_path / "bin" / "run.sh", "#!/bin/sh\nexit 3\n")
     assert runner_available("./bin/run.sh", str(tmp_path))
