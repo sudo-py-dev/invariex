@@ -49,15 +49,40 @@ def data_home(env: dict[str, str] | None = None, platform: str | None = None) ->
     return Path.home() / ".local" / "state" / "invariex"
 
 
-def make_private_dir(path: Path) -> Path:
-    """Create ``path`` (and parents); a directory this call creates is ``0700``."""
-    created = [p for p in (path, *path.parents) if not p.exists()]
-    path.mkdir(parents=True, exist_ok=True)
-    for p in created:
+def make_private_dir(path: str | os.PathLike[str]) -> Path:
+    """Create ``path`` (and parents); a directory this call creates is ``0700``.
+
+    Each directory is created with that mode, so it is never readable by others, even
+    for a moment. Directories that already exist are left as they are.
+    """
+    path = Path(path)
+    missing = [p for p in (path, *path.parents) if not p.exists()]
+    for p in reversed(missing):
         try:
-            os.chmod(p, 0o700)
+            os.mkdir(p, 0o700)
+        except FileExistsError:
+            continue
+        try:
+            os.chmod(p, 0o700)  # the umask may have cleared bits; never widens them
         except OSError:  # Windows ignores POSIX modes
             pass
+    if not path.is_dir():
+        raise NotADirectoryError(str(path))
+    return path
+
+
+def write_private(path: str | os.PathLike[str], text: str) -> Path:
+    """Write ``text`` to ``path`` as a ``0600`` file, creating private parent folders."""
+    path = Path(path)
+    make_private_dir(path.parent)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        try:
+            os.fchmod(f.fileno(), 0o600)  # an existing file keeps its old mode otherwise
+        except (AttributeError, OSError):  # no fchmod on Windows
+            pass
+        f.write(text)
     return path
 
 
