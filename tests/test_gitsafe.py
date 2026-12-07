@@ -82,3 +82,61 @@ def test_git_env_drops_inherited_git_variables(monkeypatch):
     monkeypatch.setenv("GIT_SSH_COMMAND", "/bin/evil")
     env = git_env()
     assert "GIT_EXTERNAL_DIFF" not in env and "GIT_SSH_COMMAND" not in env
+
+
+def _signed_commit_repo(tmp_path: Path) -> tuple[Path, Path]:
+    """A repo that asks `git log` to verify signatures with a program it names."""
+    repo = tmp_path / "signed"
+    repo.mkdir()
+    marker = tmp_path / "gpg-ran"
+    _run(repo, "init", "-q")
+    _run(repo, "commit", "-q", "--allow-empty", "-m", "start")
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    # A commit with a signature header; no real key is needed for git to call gpg.program.
+    raw = (
+        f"tree {tree}\nauthor a <a@example.invalid> 1 +0000\n"
+        "committer a <a@example.invalid> 1 +0000\n"
+        "gpgsig -----BEGIN PGP SIGNATURE-----\n \n -----END PGP SIGNATURE-----\n\n"
+        "fix race condition\n"
+    )
+    sha = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+        input=raw,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    _run(repo, "update-ref", "HEAD", sha)
+    # git runs gpg.program directly, not through a shell: it must be one executable file.
+    script = tmp_path / "gpg"
+    script.write_text(
+        f"#!{sys.executable}\nimport pathlib\npathlib.Path({str(marker)!r}).write_text('x')\n"
+    )
+    script.chmod(0o755)
+    cfg = repo / ".git" / "config"
+    cfg.write_text(
+        cfg.read_text()
+        + "[log]\n\tshowSignature = true\n"
+        + f'[gpg]\n\tprogram = "{script.as_posix()}"\n'
+    )
+    return repo, marker
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs an executable script")
+def test_the_signature_config_does_run_with_plain_git(tmp_path):
+    repo, marker = _signed_commit_repo(tmp_path)
+    subprocess.run(["git", "-C", str(repo), "log", "-1"], capture_output=True)
+    assert marker.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs an executable script")
+def test_mining_history_does_not_run_the_repo_gpg_program(tmp_path):
+    repo, marker = _signed_commit_repo(tmp_path)
+    commits = fix_commits(str(repo))
+    assert not marker.exists()
+    assert commits, "the fix commit must still be found"
