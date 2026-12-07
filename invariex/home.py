@@ -44,7 +44,7 @@ def data_home(env: dict[str, str] | None = None, platform: str | None = None) ->
         return Path.home() / "Library" / "Application Support" / "invariex"
     xdg = env.get("XDG_STATE_HOME", "").strip()
     # The XDG spec says a relative value is invalid and must be ignored.
-    if xdg and os.path.isabs(xdg):
+    if xdg and (xdg.startswith("/") or os.path.isabs(xdg)):
         return Path(xdg) / "invariex"
     return Path.home() / ".local" / "state" / "invariex"
 
