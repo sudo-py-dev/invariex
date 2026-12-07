@@ -54,6 +54,13 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   or a `json.py` broke the run ("No module named invariex.differential") and could change
   what it reported. The repo is now taken off the path, `invariex` is imported first, and
   the repo is added last, so repo models and helpers still load by name.
+- The Markdown report no longer renders model-written text as Markdown or HTML. Finding
+  and lead text comes from an LLM that has read an untrusted repo, so it could carry an
+  image whose URL leaks data when the report is viewed, raw HTML, a `javascript:` link,
+  a backtick that closes a code span, or a newline that starts a heading. Target,
+  description, paths, notes and the repro command are now escaped (`report/safe.py`),
+  and the reproduce block uses a fence the command cannot close. SARIF and the
+  CodeHawk JSON are not changed in this entry.
 - A reproduction that runs on the host now runs in the sandbox on the first try.
   Runtimes on PATH outside the system dirs (node under `~/.local` or nvm) are mounted
   read-only: the install folder when it is a toolchain with no credentials, else only
