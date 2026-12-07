@@ -15,17 +15,19 @@ _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]"
 
 def text(value: object, *, one_line: bool = False) -> str:
     """Plain text for a Markdown paragraph, heading or list item."""
-    s = _CTRL.sub("", str(value))
+    # CommonMark ends a line at \r too; make every line break \n before anything else.
+    s = _CTRL.sub("", str(value).replace("\r\n", "\n").replace("\r", "\n"))
     if one_line:
         s = " ".join(s.split())
     s = s.replace("\\", "\\\\")
+    s = s.replace("&", "&amp;")  # so model text cannot write an entity such as &lt; or &#35;
     s = s.replace("<", "&lt;").replace(">", "&gt;")
     for ch in "[]!`*_|":
         s = s.replace(ch, "\\" + ch)
     if not one_line:
-        # A line that starts with #, >, -, +, a digit and dot, or a fence must not become
-        # a heading, quote, list or code block of its own.
-        s = re.sub(r"(?m)^(\s*)([#+\-]|\d+\.|~{3,})", r"\1\\\2", s)
+        # A line that starts with #, >, -, +, =, a number and . or ), or a fence must not
+        # become a heading (also a setext === underline), quote, list or code block.
+        s = re.sub(r"(?m)^(\s*)([#+=\-]|\d+[.)]|~{3,})", r"\1\\\2", s)
     return s
 
 

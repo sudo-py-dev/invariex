@@ -5,6 +5,11 @@ and will run a program named there: a text converter for `git show` or `git diff
 external diff driver, a filesystem monitor, a hook. None of that may happen on the host.
 `git_argv` builds a command that switches those off, and `git_env` drops user and system
 config. Anything that runs git on analyzed code goes through them.
+
+Not covered: `filter.<driver>.clean/smudge/process` cannot be switched off with one key,
+because the driver name comes from `.gitattributes`. So never run a command that reads or
+writes working-tree files through filters (add, status, diff without a commit, checkout,
+stash) on a directory that still has its own `.git`; `git apply` runs on a copy without one.
 """
 
 from __future__ import annotations
@@ -24,6 +29,15 @@ _OFF = (
     "protocol.ext.allow=never",
     "protocol.allow=never",
     "credential.helper=",
+    "core.gitProxy=",
+    # `log.showSignature` in the repo config makes `git log` verify signed commits,
+    # which runs the program the repo names for gpg.
+    "log.showSignature=false",
+    "gpg.program=false",
+    "gpg.openpgp.program=false",
+    "gpg.x509.program=false",
+    "gpg.ssh.program=false",
+    "gpg.ssh.defaultKeyCommand=",
     "gc.auto=0",
     "maintenance.auto=false",
 )

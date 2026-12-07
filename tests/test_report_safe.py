@@ -75,3 +75,23 @@ def test_ordinary_text_still_reads_normally():
 
 def test_control_and_bidi_characters_are_removed():
     assert safe.text("a\u202eb\x00c") == "abc"
+
+
+def test_any_line_break_is_a_line_break():
+    # CommonMark also ends a line at a lone \r or \r\n: none may start a heading.
+    for brk in ("\r", "\r\n", "\n"):
+        out = safe.text(f"ok{brk}# Injected")
+        assert "\r" not in out
+        assert out == "ok\n\\# Injected"
+
+
+def test_line_starts_that_make_blocks_are_escaped():
+    out = safe.text("intro\n===\n1) item\n2. item\n- item")
+    for line in out.split("\n")[1:]:
+        assert line.startswith("\\"), line
+
+
+def test_model_text_cannot_write_an_html_entity():
+    out = safe.text("&lt;script&gt; &#35; &amp;")
+    assert out == "&amp;lt;script&amp;gt; &amp;#35; &amp;amp;"
+    assert safe.text("a & b", one_line=True) == "a &amp; b"

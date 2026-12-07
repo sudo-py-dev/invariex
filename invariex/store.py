@@ -115,6 +115,9 @@ class Store:
                 warnings.warn(f"invariex: skipping unreadable job file {p.name}", stacklevel=2)
         return sorted(rows, key=lambda r: r[2], reverse=True)
 
+    def exists(self, job_id: str) -> bool:
+        return valid_job_id(job_id) and self._path(job_id).is_file()
+
     def delete(self, job_id: str) -> None:
         if not valid_job_id(job_id):
             return
@@ -122,3 +125,21 @@ class Store:
             self._path(job_id).unlink()
         except FileNotFoundError:
             pass
+
+    def delete_all(self) -> int:
+        """Delete every job file, readable or not, and temp files a crash left behind.
+
+        Returns how many job files were removed.
+        """
+        count = 0
+        for p in self.dir.iterdir():
+            is_job = p.suffix == ".json" and valid_job_id(p.stem)
+            is_tmp = p.name.startswith(".") and p.name.endswith(".tmp")
+            if not (is_job or is_tmp) or p.is_dir():
+                continue
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                continue
+            count += is_job
+        return count

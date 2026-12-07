@@ -426,9 +426,9 @@ def _write_coverage(out_dir: str, cov: dict[str, Any], markdown: str | None) -> 
     from pathlib import Path
 
     from ..deep import coverage_markdown
+    from ..home import write_private
 
-    path = Path(out_dir) / "coverage.json"
-    path.write_text(json.dumps(cov, indent=2), encoding="utf-8")
+    path = write_private(Path(out_dir) / "coverage.json", json.dumps(cov, indent=2))
     if markdown and Path(markdown).is_file():
         with open(markdown, "a", encoding="utf-8") as fh:
             fh.write(coverage_markdown(cov))
