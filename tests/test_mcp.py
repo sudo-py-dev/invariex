@@ -385,7 +385,7 @@ def test_session_refuses_to_run_client_code_without_a_sandbox(tmp_path, monkeypa
         "invariex_write_file", {"session": sid, "path": "evil.py", "content": evil}
     )["isError"]
     for name, args in [
-        ("invariex_run_test", {"command": "python evil.py"}),
+        ("invariex_run_test", {"command": "python3 evil.py"}),
         ("invariex_run_check", {"spec_module": "evil"}),
         ("invariex_check_model_sanity", {"spec_module": "evil"}),
         ("invariex_run_differential", {"module": "evil"}),
@@ -394,22 +394,22 @@ def test_session_refuses_to_run_client_code_without_a_sandbox(tmp_path, monkeypa
             "invariex_run_http_race",
             {
                 "requests": [{"path": "/"}],
-                "server_command": "python evil.py",
+                "server_command": "python3 evil.py",
                 "max_success": {"max": 1},
             },
         ),
         (
             "invariex_run_with_faults",
-            {"command": "python evil.py", "faults": [{"syscall": "fsync", "errno": "EIO"}]},
+            {"command": "python3 evil.py", "faults": [{"syscall": "fsync", "errno": "EIO"}]},
         ),
         (
             "invariex_mine_invariants",
-            {"command": "python evil.py"},
+            {"command": "python3 evil.py"},
         ),
         ("invariex_run_simulation", {"module": "evil"}),
         (
             "invariex_run_crash_points",
-            {"workload": "evil.py", "recovery": "python recover.py"},
+            {"workload": "evil.py", "recovery": "python3 recover.py"},
         ),
         ("invariex_run_stress", {"language": "python", "command": "evil.py"}),
         ("invariex_run_isolation", {"scenario": "sqlite_rmw"}),

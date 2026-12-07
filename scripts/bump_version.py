@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bump the package version in its single source of truth, invariex/__init__.py.
 
-Usage: python scripts/bump_version.py 0.3.0   (or: patch | minor | major)
+Usage: python3 scripts/bump_version.py 0.3.0   (or: patch | minor | major)
 
 Refuses to keep the current version, so a release cannot go out unbumped.
 After bumping: commit, then `git tag v<version>` and push the tag; the release

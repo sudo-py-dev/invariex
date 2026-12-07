@@ -34,6 +34,8 @@ Environment variables
 ``INVARIEX_SANDBOX_TMPFS_MB``   size of the sandbox /tmp (default 256)
 ``INVARIEX_SANDBOX_CGROUP``    auto | off | require: systemd-run --user --scope memory/task caps
 ``INVARIEX_SANDBOX_RO_BINDS``   extra read-only mounts (toolchains), ``:``-separated
+``INVARIEX_SANDBOX_AUTO_RUNTIMES`` ``0`` to stop mounting runtimes found on PATH (default on)
+``INVARIEX_SANDBOX_DEPS``       ``0`` to stop mounting the repo's node_modules (default on)
 """
 
 from __future__ import annotations

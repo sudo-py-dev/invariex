@@ -22,11 +22,35 @@ from ..sandbox import (
     SandboxUnavailable,
     copy_tree,
     run_sandboxed,
+    setup_error,
     shell_argv,
     split_command,
 )
 from .base import Tool, ToolResult, register
 from .fs import _resolve
+
+
+def runner_available(prog: str, workdir: str) -> bool:
+    """Is the command's program there? A path is looked up in the repo, a name on PATH."""
+    if not prog:
+        return False
+    if "/" in prog or os.sep in prog:
+        p = Path(prog) if os.path.isabs(prog) else Path(workdir) / prog
+        return p.is_file() and os.access(p, os.X_OK)
+    return shutil.which(prog) is not None
+
+
+def _programs(prog: str) -> tuple[str, ...]:
+    """The runtime to mount for a command: its program when that is a bare name."""
+    return (prog,) if prog and "/" not in prog and os.sep not in prog else ()
+
+
+_ENV_HINT = (
+    "Nothing about the code was learned. Fix the environment, then run again: a runtime "
+    "on the host PATH is mounted automatically, node_modules is mounted read-only into "
+    "/work, and anything else can be added with INVARIEX_SANDBOX_RO_BINDS (read-only, "
+    "never the home directory itself)."
+)
 
 
 @register
@@ -76,7 +100,7 @@ class RunTest(Tool):
 
     def run(self, command: str, timeout: int = 300) -> ToolResult:
         prog = command.split()[0] if command.split() else ""
-        if prog and shutil.which(prog) is None:
+        if prog and not runner_available(prog, self.workdir):
             return ToolResult(
                 False,
                 f"test runner '{prog}' not installed; cannot execute '{command}'.",
@@ -84,7 +108,9 @@ class RunTest(Tool):
             )
         policy = replace(self.policy, timeout=timeout)
         try:
-            proc = run_sandboxed(shell_argv(command, policy), self.workdir, policy)
+            proc = run_sandboxed(
+                shell_argv(command, policy), self.workdir, policy, programs=_programs(prog)
+            )
         except SandboxUnavailable as e:
             return ToolResult(False, f"refusing to run tests: {e}", {"sandbox_unavailable": True})
         if proc.timed_out:
@@ -97,6 +123,13 @@ class RunTest(Tool):
             )
         passed = proc.returncode == 0
         tail = proc.output[-4000:]
+        if why := setup_error(proc.returncode, proc.output):
+            return ToolResult(
+                False,
+                f"ENV_ERROR (exit {proc.returncode}): the sandbox could not run the test "
+                f"({why}). This is not a reproduction. {_ENV_HINT}\n{tail}",
+                {"passed": False, "returncode": proc.returncode, "env_error": why},
+            )
         return ToolResult(
             True,
             f"{'PASS' if passed else 'FAIL'} (exit {proc.returncode})\n{tail}",
@@ -150,8 +183,6 @@ class ReproVerdict:
 
 
 _FAIL_LINE = re.compile(r"assert|error|fail|panic|exception|traceback", re.I)
-# Exit codes that mean "the runner itself could not run", not "the test failed".
-_RUNNER_ERRORS = {126, 127}
 
 
 def _signature(returncode: int, output: str) -> str:
@@ -186,14 +217,14 @@ def verify_repro(
         return ReproVerdict(False, f"unparseable command: {e}")
     if not argv:
         return ReproVerdict(False, "empty reproduction command")
-    if shutil.which(argv[0]) is None:
+    if not runner_available(argv[0], workdir):
         return ReproVerdict(False, f"test runner '{argv[0]}' is not installed")
     policy = replace(policy or SandboxPolicy.from_env(), timeout=timeout)
     results: list[dict] = []
     for i in range(runs):
         try:
             # A fresh throwaway copy per run: nothing one run writes can affect the next.
-            proc = run_sandboxed(argv, workdir, policy)
+            proc = run_sandboxed(argv, workdir, policy, programs=_programs(argv[0]))
         except SandboxUnavailable as e:
             return ReproVerdict(False, f"refusing to run untrusted code: {e}", results)
         if proc.timed_out:
@@ -209,9 +240,10 @@ def verify_repro(
             return ReproVerdict(
                 False, f"run {i + 1} passed: it does not fail on the current code", results
             )
-        if proc.returncode in _RUNNER_ERRORS:
+        if why := setup_error(proc.returncode, proc.output):
+            # The sandbox could not run it (missing runtime or dependency): no evidence.
             return ReproVerdict(
-                False, f"run {i + 1}: runner error (exit {proc.returncode})", results
+                False, f"run {i + 1}: environment error, not a reproduction ({why})", results
             )
         sig = _signature(proc.returncode, proc.output)
         results.append({"returncode": proc.returncode, "signature": sig})
@@ -292,19 +324,25 @@ def verify_fix(
             if proc.returncode != 0:
                 return FixVerdict("failed", f"patch does not apply: {proc.stderr.strip()[-300:]}")
         argv = split_command(repro_command)
-        if not argv or shutil.which(argv[0]) is None:
+        if not argv or not runner_available(argv[0], work):
             return FixVerdict("unverified", "reproduction runner is not available")
         policy = replace(policy or SandboxPolicy.from_env(), timeout=timeout)
         for i in range(runs):
             try:
                 # `work` is already a disposable copy; run in it directly (copy=False).
-                run = run_sandboxed(argv, work, policy, copy=False)
+                run = run_sandboxed(
+                    argv, work, policy, copy=False, programs=_programs(argv[0]), deps_from=repo
+                )
             except SandboxUnavailable as e:
                 return FixVerdict("unverified", f"refusing to run untrusted code: {e}")
             if run.timed_out:
                 return FixVerdict("failed", f"run {i + 1} after the patch timed out")
             if why := run.resource_killed:
                 return FixVerdict("failed", f"run {i + 1} after the patch {why}")
+            if why := setup_error(run.returncode, run.output):
+                return FixVerdict(
+                    "unverified", f"run {i + 1} after the patch: environment error ({why})"
+                )
             if run.returncode != 0:
                 tail = run.output.strip()[-300:]
                 return FixVerdict("failed", f"repro still fails after the patch: {tail}")

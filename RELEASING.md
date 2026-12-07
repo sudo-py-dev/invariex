@@ -11,7 +11,7 @@ Users see the version they run with `invariex --version` or `pip show invariex`.
 1. Bump the version (the script refuses to keep the current one):
 
    ```
-   python scripts/bump_version.py patch   # or minor, major, or an explicit 0.3.0
+   python3 scripts/bump_version.py patch   # or minor, major, or an explicit 0.3.0
    ```
 
 2. Commit the bump and merge it to main.
