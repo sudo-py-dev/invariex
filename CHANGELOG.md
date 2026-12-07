@@ -28,6 +28,12 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   another writer exists). Before, a counter with no lock anywhere was silent, since
   `lock-discipline` needs a lock to compare against. Same file only; a lock taken by a
   caller in another module is not seen; a lead to confirm, not a proof.
+- `lazy-init` target signal (Python): a value created on first use with no lock
+  (`if _c is None: _c = make()` after `global _c`, `if cls._inst is None: cls._inst =
+  cls()`, `if self._conn is None: self._conn = connect()`), in a file that uses threads.
+  Correct double-checked locking (`with lock:` or `acquire()` around a second test) and
+  flag or counter assignments are not reported. Low weight: many hits are harmless
+  idempotent setup (a logger, defaults), so it ranks a file, it does not prove a bug.
 - `run_stress` free-threaded mode (`free_threaded=true`): Python tests run on a
   free-threaded CPython (3.13t+, PEP 703) with the GIL forced off, so threads truly run
   in parallel. The baseline runs the same interpreter with the GIL forced on, so

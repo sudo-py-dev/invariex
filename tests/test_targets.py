@@ -118,3 +118,12 @@ def test_unlocked_thread_counter_ranks_the_file(tmp_path):
     found = {t.path: t for t in find_targets(str(tmp_path))}
     assert "unsynchronized-rmw" in found["svc.py"].signals
     assert "plain.py" not in found or "unsynchronized-rmw" not in found["plain.py"].signals
+
+
+def test_unlocked_lazy_singleton_is_a_signal_in_a_threaded_file(tmp_path):
+    (tmp_path / "reg.py").write_text(
+        "import threading\n_c = None\n\ndef get():\n    global _c\n    if _c is None:\n"
+        "        _c = make()\n    return _c\n"
+    )
+    found = {t.path: t for t in find_targets(str(tmp_path))}
+    assert "lazy-init" in found["reg.py"].signals
