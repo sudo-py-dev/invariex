@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
 
 from invariex.config import DbConfig, Settings
@@ -38,3 +41,17 @@ def _unsandboxed_by_default(monkeypatch, request):
         return
     monkeypatch.setenv("INVARIEX_SANDBOX", "none")
     monkeypatch.setenv("INVARIEX_ALLOW_UNSANDBOXED", "1")
+
+
+def failing_repro(repo: str | Path, message: str = "x") -> str:
+    """A reproduction command that fails by exercising repo code, as the gate requires.
+
+    Writes `target_mod.py` and `repro_check.py` into `repo`; the check imports the module
+    and its assertion fails. An inline `-c` command is rejected by the strict gate.
+    """
+    root = Path(repo)
+    (root / "target_mod.py").write_text("def balance():\n    return 2\n")
+    (root / "repro_check.py").write_text(
+        f"import target_mod\nassert target_mod.balance() == 1, {message!r}\n"
+    )
+    return f"{sys.executable} repro_check.py"

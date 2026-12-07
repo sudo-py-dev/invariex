@@ -18,6 +18,15 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   `CONTRIBUTING.md`.
 
 ### Fixed
+- The prove-it gate no longer accepts any command that exits non-zero. A scan now rejects
+  a reproduction that is an inline command (`sh -c "exit 1"`, `python3 -c "assert False"`),
+  a Python test that imports or names no file of the repo, a run that fails with a syntax,
+  compile or collection error, and a non-zero exit with no failure message. Tests in other
+  languages and whole-suite runners (`go test`, `cargo test`) cannot be read, so they are
+  reported as "use of repo code not checked", not as linked. This checks that the test
+  touches the repo; it does not prove the bug is the one claimed. Only `verify_fix`
+  (the fix flips fail to pass) shows that. `verify_repro` keeps its old behavior unless
+  called with `strict=True`, except that a syntax error is always rejected.
 - A reproduction that runs on the host now runs in the sandbox on the first try.
   Runtimes on PATH outside the system dirs (node under `~/.local` or nvm) are mounted
   read-only: the install folder when it is a toolchain with no credentials, else only

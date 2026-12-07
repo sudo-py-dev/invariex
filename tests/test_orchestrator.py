@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+from conftest import failing_repro
+
 from invariex.agent import InvestigationResult, PatchSpec, ReproSpec
 from invariex.models import ImpactClass, Severity
 from invariex.orchestrator import Orchestrator, classify_impact
@@ -67,7 +69,7 @@ def test_model_only_counterexample_is_a_lead_not_a_finding(store, settings):
 def test_verified_repro_becomes_a_finding(store, settings):
     orch = Orchestrator(store=store, settings=settings)
     job = orch.create_job(repo_path=_repo(store), hint="double charge")
-    cmd = f"{sys.executable} -c 'raise SystemExit(\"AssertionError: charged twice\")'"
+    cmd = failing_repro(_repo(store), "charged twice")
     orch.run(job, agent=_FakeAgent(ReproSpec(cmd, "tests/test_repro.py")))
 
     assert len(job.findings) == 1
@@ -81,7 +83,12 @@ def test_verified_repro_becomes_a_finding(store, settings):
 def test_agent_claim_of_failing_test_is_not_trusted(store, settings):
     orch = Orchestrator(store=store, settings=settings)
     job = orch.create_job(repo_path=_repo(store), hint="x")
-    cmd = f"{sys.executable} -c 'pass'"  # the agent says it fails; it passes
+    # The agent says it fails; it passes. It does use repo code, so only the run decides.
+    (Path(_repo(store)) / "target_mod.py").write_text("def balance():\n    return 1\n")
+    (Path(_repo(store)) / "ok_check.py").write_text(
+        "import target_mod\nassert target_mod.balance() == 1\n"
+    )
+    cmd = f"{sys.executable} ok_check.py"
     orch.run(job, agent=_FakeAgent(ReproSpec(cmd)))
 
     assert job.findings == []
@@ -117,7 +124,7 @@ def test_create_job_uses_settings_model(store, settings):
 def test_finding_records_model_validation(store, settings):
     orch = Orchestrator(store=store, settings=settings)
     job = orch.create_job(repo_path=_repo(store), hint="double charge")
-    cmd = f"{sys.executable} -c 'raise SystemExit(\"AssertionError: x\")'"
+    cmd = failing_repro(_repo(store))
     val = {"status": "validated", "total": 500, "seed": 4, "mismatch_count": 0}
     orch.run(job, agent=_FakeAgent(ReproSpec(cmd), val))
     assert job.findings[0].model_validation == val
@@ -127,7 +134,7 @@ def test_finding_records_model_validation(store, settings):
 def test_finding_without_validation_says_unvalidated(store, settings):
     orch = Orchestrator(store=store, settings=settings)
     job = orch.create_job(repo_path=_repo(store), hint="double charge")
-    cmd = f"{sys.executable} -c 'raise SystemExit(\"AssertionError: x\")'"
+    cmd = failing_repro(_repo(store))
     orch.run(job, agent=_FakeAgent(ReproSpec(cmd)))
     assert job.findings[0].model_validation["status"] == "unvalidated"
     assert "unvalidated" in to_markdown(job)
@@ -136,7 +143,7 @@ def test_finding_without_validation_says_unvalidated(store, settings):
 def test_mismatch_is_flagged_in_report(store, settings):
     orch = Orchestrator(store=store, settings=settings)
     job = orch.create_job(repo_path=_repo(store), hint="double charge")
-    cmd = f"{sys.executable} -c 'raise SystemExit(\"AssertionError: x\")'"
+    cmd = failing_repro(_repo(store))
     val = {"status": "mismatch", "total": 100, "mismatch_count": 4, "seed": 0}
     orch.run(job, agent=_FakeAgent(ReproSpec(cmd), val))
     assert "modelling artefact" in to_markdown(job)

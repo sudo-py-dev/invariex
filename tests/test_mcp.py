@@ -205,6 +205,7 @@ def _session_env(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "acct.py").write_text("import threading\nlock = threading.Lock()\n")
+    (repo / "pool.py").write_text("def closed():\n    return True\n")
     return repo
 
 
@@ -309,7 +310,10 @@ def test_session_repro_is_rerun_by_server(tmp_path, monkeypatch):
         {
             "session": sid,
             "path": "test_race.py",
-            "content": "def test_race():\n    assert False, 'double withdraw'\n",
+            "content": (
+                "import pool\n\n\ndef test_race():\n"
+                "    assert not pool.closed(), 'double withdraw'\n"
+            ),
         },
     )
     assert w["isError"] is False, w
@@ -328,7 +332,7 @@ def test_session_repro_without_a_model_is_still_proven(tmp_path, monkeypatch):
     repo = _session_env(tmp_path, monkeypatch)
     sid = _sid(dispatch("invariex_session_start", {"repo": str(repo)}))
     src = '"""Reproduction: a pool is closed while a request still holds it."""\n'
-    src += "def test_race():\n    assert False, 'closed pool'\n"
+    src += "import pool\n\n\ndef test_race():\n    assert not pool.closed(), 'closed pool'\n"
     dispatch("invariex_write_test", {"session": sid, "path": "test_race.py", "content": src})
     cmd = f"{sys.executable} -m pytest -q test_race.py"
     dispatch("invariex_run_test", {"session": sid, "command": cmd})

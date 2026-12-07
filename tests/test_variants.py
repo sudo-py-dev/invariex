@@ -36,7 +36,7 @@ def repo(tmp_path):
     (tmp_path / "a.py").write_text(A)
     (tmp_path / "b.py").write_text(B)
     (tmp_path / "c.py").write_text(SAFE)
-    (tmp_path / "check.py").write_text("raise SystemExit('AssertionError: bug')\n")
+    (tmp_path / "check.py").write_text("import c\nraise SystemExit('AssertionError: bug')\n")
     return tmp_path
 
 
