@@ -170,7 +170,7 @@ uv run invariex languages --detect .  # detect a repo's languages
 
 # Scan a repo (offline example, uses a built-in model):
 uv run invariex scan . --hint "double charge on lease revoke" \
-     --spec invariex.specs.lease_double_charge --out .invariex/out
+     --spec invariex.specs.lease_double_charge
 
 uv run invariex jobs                  # resumable job list
 uv run invariex report <job_id>       # re-emit SARIF + Markdown
@@ -270,12 +270,24 @@ Found a way out of the sandbox? Please report it privately: see
 
 ### Storage
 
-Job state is one `<job_id>.json` file per job in a directory (default `.invariex/jobs`,
-override with `INVARIEX_DB_PATH` or `--db`). A write goes to a temporary file and is
-renamed into place, so a crash leaves the old record or the new one. Files are `0600` and
-the directory `0700` on POSIX systems; on Windows these modes are not enforced. There is no
-database server and no network setting. Job files from the earlier libSQL store
-(`state.db`) are not read.
+invariex writes nothing into the repo it scans. Its files live in one per-user data folder:
+
+| Platform | Default location |
+|---|---|
+| Linux and others | `$XDG_STATE_HOME/invariex`, else `~/.local/state/invariex` |
+| macOS | `~/Library/Application Support/invariex` |
+| Windows | `%LOCALAPPDATA%\invariex` |
+
+`INVARIEX_HOME` overrides it. Inside: `jobs/<job_id>.json` (one file per job, written
+atomically) and `repos/<name>-<hash>/` (leads, traces and reports for one scanned repo).
+`--out` picks a report folder.
+Folders invariex creates are `0700` and job files `0600` on POSIX systems; Windows does
+not enforce these modes. There is no database server and no network setting.
+
+- `invariex jobs` lists stored jobs.
+- `invariex forget --job ID`, `--repo PATH`, or `--all --yes` deletes stored jobs, leads
+  and reports.
+
 
 ## 📏 Proof on real bugs
 

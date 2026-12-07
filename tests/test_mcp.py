@@ -200,7 +200,6 @@ def test_metadata_mode_exposes_only_catalogs():
 
 def _session_env(tmp_path, monkeypatch):
     monkeypatch.setenv("INVARIEX_ALLOWED_ROOTS", str(tmp_path))
-    monkeypatch.setenv("INVARIEX_DB_PATH", str(tmp_path / "jobs"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     repo = tmp_path / "repo"
     repo.mkdir()
