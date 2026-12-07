@@ -138,3 +138,37 @@ def test_forget_job_repo_and_all(tmp_path, monkeypatch, capsys):
     assert main(["forget", "--all", "--yes"]) == 0
     with Store(DbConfig()) as s:
         assert s.list_jobs() == []
+
+
+def test_forget_job_removes_its_reports(tmp_path, monkeypatch):
+    monkeypatch.setenv("INVARIEX_HOME", str(tmp_path / "h"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    j1, j2 = Job(repo_path=str(repo)), Job(repo_path=str(repo))
+    with Store(DbConfig()) as s:
+        s.save(j1)
+        s.save(j2)
+    out1 = home.write_private(home.repo_state_dir(repo, "out", j1.id) / "r.md", "x").parent
+    out2 = home.write_private(home.repo_state_dir(repo, "out", j2.id) / "r.md", "x").parent
+    assert main(["forget", "--job", j1.id]) == 0
+    assert not out1.exists() and out2.exists()
+
+
+def test_forget_handles_unreadable_job_files(tmp_path, monkeypatch, capsys):
+    h = tmp_path / "h"
+    monkeypatch.setenv("INVARIEX_HOME", str(h))
+    with Store(DbConfig()) as s:
+        s.save(Job(repo_path="/r"))
+    jobs = h / "jobs"
+    (jobs / "bad1.json").write_text("{not json")
+    (jobs / "bad2.json").write_text("{not json")
+    (jobs / ".leftover.abc.tmp").write_text("{")
+    (jobs / "notes.txt").write_text("keep")  # not ours: left alone
+
+    assert main(["forget", "--job", "bad1"]) == 0
+    assert not (jobs / "bad1.json").exists()
+    assert "unreadable" in capsys.readouterr().err
+
+    assert main(["forget", "--all", "--yes"]) == 0
+    assert "deleted 2 job(s)" in capsys.readouterr().out
+    assert sorted(p.name for p in jobs.iterdir()) == ["notes.txt"]

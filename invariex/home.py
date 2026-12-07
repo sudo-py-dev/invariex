@@ -104,9 +104,8 @@ def repo_state_dir(repo: str | os.PathLike[str], *parts: str) -> Path:
     return target
 
 
-def forget_repo(repo: str | os.PathLike[str]) -> bool:
-    """Delete the leads and reports kept for one repo. True if something was removed."""
-    d = data_home() / "repos" / repo_key(repo)
+def _remove(d: Path) -> bool:
+    """Delete a folder we own (a symlink is removed, never followed). True if removed."""
     if d.is_symlink():
         d.unlink()
         return True
@@ -114,15 +113,18 @@ def forget_repo(repo: str | os.PathLike[str]) -> bool:
         shutil.rmtree(d)
         return True
     return False
+
+
+def forget_repo(repo: str | os.PathLike[str]) -> bool:
+    """Delete the leads and reports kept for one repo. True if something was removed."""
+    return _remove(data_home() / "repos" / repo_key(repo))
+
+
+def forget_job_reports(repo: str | os.PathLike[str], job_id: str) -> bool:
+    """Delete the report folder of one job. True if something was removed."""
+    return _remove(repo_state_dir(repo, "out", job_id))
 
 
 def forget_all_repos() -> bool:
     """Delete the leads and reports kept for every repo. True if something was removed."""
-    d = data_home() / "repos"
-    if d.is_symlink():
-        d.unlink()
-        return True
-    if d.is_dir():
-        shutil.rmtree(d)
-        return True
-    return False
+    return _remove(data_home() / "repos")
