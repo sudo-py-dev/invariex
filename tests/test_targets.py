@@ -107,3 +107,14 @@ def test_two_locks_report_has_no_unguarded_access(tmp_path):
     hit = next(h for h in t.hits if h.kind == "lock-discipline")
     assert hit.line == 16  # the write under _write_lock
     assert "different locks" in hit.text
+
+
+def test_unlocked_thread_counter_ranks_the_file(tmp_path):
+    (tmp_path / "svc.py").write_text(
+        "import threading\ncount = 0\n\ndef work():\n    global count\n    count += 1\n\n"
+        "for _ in range(4):\n    threading.Thread(target=work).start()\n"
+    )
+    (tmp_path / "plain.py").write_text("def f():\n    return 1\n")
+    found = {t.path: t for t in find_targets(str(tmp_path))}
+    assert "unsynchronized-rmw" in found["svc.py"].signals
+    assert "plain.py" not in found or "unsynchronized-rmw" not in found["plain.py"].signals
