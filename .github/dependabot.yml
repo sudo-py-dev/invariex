@@ -1,0 +1,23 @@
+# Keeps the SHA-pinned actions and the locked Python dependencies current. Updates are
+# grouped and weekly so they arrive as one reviewable PR per ecosystem, and a 7-day
+# cooldown keeps a just-published (possibly compromised) release out of the queue.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ["*"]

@@ -303,7 +303,7 @@ def run_with_faults(
     import select
 
     nfd = fds[0]
-    counts = {n: 0 for n in set(names.values())}
+    counts = dict.fromkeys(set(names.values()), 0)
     remaining = [dict(f, _matched=0, _fired=0) for f in faults]
     fired: list[dict[str, Any]] = []
     fired_total = 0

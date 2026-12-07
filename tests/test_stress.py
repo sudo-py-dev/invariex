@@ -106,3 +106,68 @@ def test_python_fixture_race_found_and_lock_clean(tmp_path):
     good = tool.run(language="python", command="locked_counter.py", runs=5)
     assert good.data["verdict"] == "clean"
     assert "not show" in good.content  # states clean is evidence only
+
+
+def _ft_python():
+    """A free-threaded CPython on this machine, or None (the e2e tests then skip)."""
+    from invariex.stress import find_free_threaded_python
+
+    exe, _ = find_free_threaded_python()
+    return exe
+
+
+def test_free_threaded_plan_forces_gil_off_and_baseline_on():
+    p = build_plan("python", command="-m pytest -q", free_threaded=True, interpreter="/ft/py")
+    assert p.shell.startswith("/ft/py -X gil=0 -c ") and "setswitchinterval" in p.shell
+    assert p.baseline == "/ft/py -X gil=1 -m pytest -q"
+    assert "free-threaded" in p.detector and "C extension" in p.note
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"language": "go", "free_threaded": True, "interpreter": "/ft/py"},
+        {"language": "python", "free_threaded": True},
+    ],
+)
+def test_free_threaded_bad_requests(kwargs):
+    with pytest.raises(ValueError):
+        build_plan(**kwargs)
+
+
+def test_find_free_threaded_rejects_a_gil_build(monkeypatch):
+    from invariex import stress
+
+    monkeypatch.setattr(stress, "is_free_threaded", lambda exe, timeout=15.0: False)
+    exe, why = stress.find_free_threaded_python({stress.FT_ENV: sys.executable})
+    assert exe is None and "not a free-threaded" in why
+    monkeypatch.setattr(stress.shutil, "which", lambda name: None)
+    exe, why = stress.find_free_threaded_python({})
+    assert exe is None and "uv python install 3.14t" in why
+
+
+def test_free_threaded_unavailable_never_passes(tmp_path, monkeypatch):
+    from invariex import stress
+
+    monkeypatch.setattr(stress, "is_free_threaded", lambda exe, timeout=15.0: False)
+    monkeypatch.setattr(stress.shutil, "which", lambda name: None)
+    res = registry["run_stress"](str(tmp_path)).run(
+        language="python", command="x.py", free_threaded=True
+    )
+    assert res.data["verdict"] == "unavailable" and "UNAVAILABLE" in res.content
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="posix shell quoting")
+def test_python_fixture_race_found_free_threaded(tmp_path, monkeypatch):
+    exe = _ft_python()
+    if exe is None:
+        pytest.skip("no free-threaded CPython (uv python install 3.14t)")
+    monkeypatch.setenv("INVARIEX_FT_PYTHON", exe)
+    d = _copy("python", tmp_path)
+    tool = registry["run_stress"](d)
+    bad = tool.run(language="python", command="racy_counter.py", runs=10, free_threaded=True)
+    assert bad.data["verdict"] == "flaky", bad.content
+    assert "gil=0" in bad.data["repro_command"]
+    assert "free-threaded" in bad.data["bound"]
+    good = tool.run(language="python", command="locked_counter.py", runs=5, free_threaded=True)
+    assert good.data["verdict"] == "clean", good.content

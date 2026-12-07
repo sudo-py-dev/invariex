@@ -44,7 +44,7 @@ from pathlib import Path
 
 from .sandbox import SandboxPolicy
 
-DEFAULT_MODEL = "claude-opus-4-8"
+DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_DB_PATH = ".invariex/state.db"
 
 

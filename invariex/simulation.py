@@ -314,7 +314,7 @@ def run_sim(
             if pending:
                 loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             loop.close()
-        except Exception:
+        except Exception:  # noqa: S110 - teardown of a finished simulation loop
             pass
     return SimResult(seed, status, detail, value, now, steps, h, dict(net.stats))
 

@@ -11,6 +11,7 @@ the choice is made by :class:`invariex.config.DbConfig`.
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -83,8 +84,13 @@ class Store:
         if self.config.mode in {"embedded-replica", "remote"}:
             try:
                 self._conn.sync()
-            except Exception:  # remote sync is best-effort
-                pass
+            except Exception as e:  # best-effort, but never silent: state may now be local only
+                warnings.warn(
+                    f"invariex: libSQL sync with the remote failed ({type(e).__name__}: {e}); "
+                    "job state stays local until the next successful sync",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
 
     def __enter__(self) -> Store:
         return self
