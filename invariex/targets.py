@@ -23,6 +23,7 @@ from typing import Any
 
 from .asynccheck import analyze_c_like, analyze_python
 from .languages import for_extension
+from .lazyinit import analyze_source as analyze_lazy_init
 from .lockdiscipline import analyze_source
 from .sharedstate import analyze_source as analyze_shared_state
 from .untrusted import reveal_hidden, scan
@@ -213,6 +214,11 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
         scored.append((10, Hit(r.line, "unsynchronized-rmw", r.text()[:200])))
     if shared:
         t.signals["unsynchronized-rmw"] = len(shared)
+    lazy = analyze_lazy_init(text) if path.suffix.lower() == ".py" and not is_doc else []
+    for r in lazy:
+        scored.append((6, Hit(r.line, "lazy-init", r.text()[:200])))
+    if lazy:
+        t.signals["lazy-init"] = len(lazy)
     ext = path.suffix.lower()
     races = []
     if not is_doc and ext == ".py":
@@ -271,6 +277,7 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
     n_xt = t.signals.pop("cross-thread-loop", 0)
     weights["async-check-act"] = 8
     weights["unsynchronized-rmw"] = 8
+    weights["lazy-init"] = 4
     # Diminishing returns per kind (so 200 `.send(` calls do not outrank one real hazard),
     # and a bonus for files mixing several kinds of hazard.
     t.score = sum(weights[k] * min(c, 5) for k, c in t.signals.items())
