@@ -215,24 +215,6 @@ def _cmd_jobs(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_import_legacy(args: argparse.Namespace) -> int:
-    from .legacy import LegacyError, import_legacy
-    from .store import Store
-
-    src = args.path or ".invariex/state.db"
-    store = Store(_settings(args).db)
-    try:
-        imported, skipped = import_legacy(src, store, overwrite=args.overwrite)
-    except LegacyError as e:
-        print(f"import-legacy: {e}", file=sys.stderr)
-        return 2
-    finally:
-        store.close()
-    print(f"imported {imported} job(s), skipped {skipped} (existing or unreadable) from {src}")
-    print("the old file was not modified; delete it yourself once you have checked the jobs")
-    return 0
-
-
 def _cmd_forget(args: argparse.Namespace) -> int:
     from . import home
     from .store import Store
@@ -388,11 +370,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     j = sub.add_parser("jobs", help="list stored jobs")
     j.set_defaults(func=_cmd_jobs)
-
-    il = sub.add_parser("import-legacy", help="import jobs from an old .invariex/state.db")
-    il.add_argument("path", nargs="?", help="old database file (default .invariex/state.db)")
-    il.add_argument("--overwrite", action="store_true", help="replace jobs that already exist")
-    il.set_defaults(func=_cmd_import_legacy)
 
     fg = sub.add_parser("forget", help="delete stored jobs, leads and reports")
     fg.add_argument("--job", metavar="ID", help="delete one job")

@@ -47,11 +47,7 @@ class Store:
         self.config = config
         self.dir = Path(config.path)
         if self.dir.exists() and not self.dir.is_dir():
-            raise StoreError(
-                f"{self.dir} is a file, not a directory. Job state is now one JSON file per "
-                "job in a directory; an old libSQL state.db is not read. Point INVARIEX_DB_PATH "
-                "(or --db) at a directory, and import the old jobs with `invariex import-legacy`."
-            )
+            raise StoreError(f"{self.dir} is a file, not a directory")
         self._make_dir()
 
     def _make_dir(self) -> None:

@@ -1,7 +1,5 @@
 import os
-import sqlite3
 import stat
-import sys
 from pathlib import Path
 
 import pytest
@@ -9,9 +7,7 @@ import pytest
 from invariex import home
 from invariex.cli import main
 from invariex.config import DbConfig, Settings
-from invariex.legacy import LegacyError, import_legacy
 from invariex.models import Job
-from invariex.serialize import job_to_dict
 from invariex.store import Store
 
 
@@ -80,72 +76,6 @@ def test_scan_writes_nothing_into_the_repo(tmp_path, monkeypatch):
     assert h in out.parents
 
 
-def _legacy_db(path, jobs, extra_rows=()):
-    con = sqlite3.connect(path)
-    con.execute(
-        "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT NOT NULL, "
-        "created_at REAL NOT NULL, data TEXT NOT NULL)"
-    )
-    import json
-
-    for j in jobs:
-        con.execute(
-            "INSERT INTO jobs VALUES (?,?,?,?)",
-            (j.id, j.status, j.created_at, json.dumps(job_to_dict(j))),
-        )
-    for row in extra_rows:
-        con.execute("INSERT INTO jobs VALUES (?,?,?,?)", row)
-    con.commit()
-    con.close()
-
-
-def test_import_legacy_copies_jobs_and_leaves_the_old_file(tmp_path):
-    a, b = Job(repo_path="/a", hint="one"), Job(repo_path="/b", hint="two")
-    old = tmp_path / "state.db"
-    _legacy_db(old, [a, b], extra_rows=[("../evil", "x", 1.0, "{}"), ("job_bad", "x", 1.0, "no")])
-    before = old.read_bytes()
-    with Store(str(tmp_path / "jobs")) as s:
-        assert import_legacy(old, s) == (2, 2)
-        assert s.load(a.id).hint == "one"
-        assert s.load(b.id).hint == "two"
-        assert import_legacy(old, s) == (0, 4)  # second run changes nothing
-    assert old.read_bytes() == before
-    assert not (tmp_path / "evil.json").exists()
-
-
-def test_import_legacy_rejects_non_database(tmp_path):
-    bad = tmp_path / "state.db"
-    bad.write_text("not a database")
-    with Store(str(tmp_path / "jobs")) as s:
-        with pytest.raises(LegacyError):
-            import_legacy(bad, s)
-        with pytest.raises(LegacyError):
-            import_legacy(tmp_path / "missing.db", s)
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="libsql wheel is not installed in tests")
-def test_import_legacy_reads_a_real_libsql_file(tmp_path):
-    libsql = pytest.importorskip("libsql")
-    import json
-
-    job = Job(repo_path="/r", hint="real")
-    old = tmp_path / "state.db"
-    con = libsql.connect(str(old))
-    con.execute(
-        "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT NOT NULL, "
-        "created_at REAL NOT NULL, data TEXT NOT NULL)"
-    )
-    con.execute(
-        "INSERT INTO jobs VALUES (?,?,?,?)",
-        (job.id, job.status, job.created_at, json.dumps(job_to_dict(job))),
-    )
-    con.commit()
-    con.close()
-    with Store(str(tmp_path / "jobs")) as s:
-        assert import_legacy(old, s) == (1, 0)
-        assert s.load(job.id).hint == "real"
-
-
 def test_forget_job_repo_and_all(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("INVARIEX_HOME", str(tmp_path / "h"))
     repo = tmp_path / "repo"
@@ -172,14 +102,3 @@ def test_forget_job_repo_and_all(tmp_path, monkeypatch, capsys):
     assert main(["forget", "--all", "--yes"]) == 0
     with Store(DbConfig()) as s:
         assert s.list_jobs() == []
-
-
-def test_import_legacy_command(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("INVARIEX_HOME", str(tmp_path / "h"))
-    job = Job(repo_path="/r", hint="cli")
-    old = tmp_path / "state.db"
-    _legacy_db(old, [job])
-    assert main(["import-legacy", str(old)]) == 0
-    with Store(DbConfig()) as s:
-        assert s.load(job.id).hint == "cli"
-    assert main(["import-legacy", str(tmp_path / "none.db")]) == 2

@@ -287,9 +287,7 @@ not enforce these modes. There is no database server and no network setting.
 - `invariex jobs` lists stored jobs.
 - `invariex forget --job ID`, `--repo PATH`, or `--all --yes` deletes stored jobs, leads
   and reports.
-- `invariex import-legacy [PATH]` copies jobs from an old `.invariex/state.db` (the earlier
-  libSQL store). It reads the file with the standard library, leaves it untouched, and
-  cannot read an encrypted file or a remote Turso database.
+
 
 ## 📏 Proof on real bugs
 
