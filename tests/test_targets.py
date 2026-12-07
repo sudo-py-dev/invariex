@@ -127,3 +127,14 @@ def test_unlocked_lazy_singleton_is_a_signal_in_a_threaded_file(tmp_path):
     )
     found = {t.path: t for t in find_targets(str(tmp_path))}
     assert "lazy-init" in found["reg.py"].signals
+
+
+def test_unguarded_check_then_set_is_a_signal_in_a_threaded_file(tmp_path):
+    (tmp_path / "cache.py").write_text(
+        "import threading\ncache = {}\n\ndef get(k):\n    if k not in cache:\n"
+        "        cache[k] = load(k)\n    return cache[k]\n"
+    )
+    (tmp_path / "plain.py").write_text("def f():\n    return 1\n")
+    found = {t.path: t for t in find_targets(str(tmp_path))}
+    assert "unguarded-check-act" in found["cache.py"].signals
+    assert "plain.py" not in found or "unguarded-check-act" not in found["plain.py"].signals
