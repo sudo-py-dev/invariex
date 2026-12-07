@@ -24,6 +24,7 @@ from typing import Any
 from .asynccheck import analyze_c_like, analyze_python
 from .languages import for_extension
 from .lockdiscipline import analyze_source
+from .sharedstate import analyze_source as analyze_shared_state
 from .untrusted import reveal_hidden, scan
 
 # name -> (weight, regex). Heavier weights are stronger signs of a real race or
@@ -207,6 +208,11 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
         scored.append((10, h))
     if disc:
         t.signals["lock-discipline"] = len(disc)
+    shared = analyze_shared_state(text) if path.suffix.lower() == ".py" and not is_doc else []
+    for r in shared:
+        scored.append((10, Hit(r.line, "unsynchronized-rmw", r.text()[:200])))
+    if shared:
+        t.signals["unsynchronized-rmw"] = len(shared)
     ext = path.suffix.lower()
     races = []
     if not is_doc and ext == ".py":
@@ -264,6 +270,7 @@ def analyze_file(path: Path, rel: Path, max_hits: int = 6, max_intents: int = 6)
     n_disc = t.signals.pop("lock-discipline", 0)
     n_xt = t.signals.pop("cross-thread-loop", 0)
     weights["async-check-act"] = 8
+    weights["unsynchronized-rmw"] = 8
     # Diminishing returns per kind (so 200 `.send(` calls do not outrank one real hazard),
     # and a bonus for files mixing several kinds of hazard.
     t.score = sum(weights[k] * min(c, 5) for k, c in t.signals.items())

@@ -19,6 +19,15 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   call that completed names the file exactly (a path, a file name or a dotted module); an
   engine that ran only on other files is "ran elsewhere", listed but not counted, and
   errored or ENV_ERROR calls count as nothing.
+- `unsynchronized-rmw` target signal (Python): a read-modify-write on a module global
+  (`count += 1`, `total = total + x`, `D[k] += 1`) or an instance field (`self.n += 1`)
+  that code running on a thread performs without a lock. Threads come from
+  `Thread(target=...)`, a `Thread` subclass's `run`, `submit`, `pool.map`,
+  `asyncio.to_thread` and `run_in_executor`; same-file helpers are followed. It is
+  reported only when two threads can run it (started in a loop, more than once, or
+  another writer exists). Before, a counter with no lock anywhere was silent, since
+  `lock-discipline` needs a lock to compare against. Same file only; a lock taken by a
+  caller in another module is not seen; a lead to confirm, not a proof.
 - `run_stress` free-threaded mode (`free_threaded=true`): Python tests run on a
   free-threaded CPython (3.13t+, PEP 703) with the GIL forced off, so threads truly run
   in parallel. The baseline runs the same interpreter with the GIL forced on, so
