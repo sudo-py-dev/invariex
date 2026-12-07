@@ -57,6 +57,7 @@ class HostSession:
     target: str
     tools: dict[str, Any]
     collector: Collector
+    plans: list[Any] = field(default_factory=list)  # deep.TargetPlan per planned target
     created: float = field(default_factory=time.time)
     # Serializes tool calls with finish: a call that got the session before finish
     # popped it must land in finish's snapshot, and one that runs after is refused.
@@ -183,6 +184,16 @@ SESSION_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Optional file/module to focus on (default: riskiest file).",
                 },
+                "depth": {
+                    "type": "string",
+                    "enum": ["standard", "deep"],
+                    "description": (
+                        "deep: plan the engines that fit each top target (HTTP races, "
+                        "isolation, crash points, faults, stress, known-bug variants, mined "
+                        "invariants), security-sensitive targets first; finish then reports "
+                        "which planned checks ran. Default standard."
+                    ),
+                },
             },
         },
     },
@@ -281,6 +292,15 @@ def start(args: dict[str, Any]) -> dict[str, Any]:
 
     workflow = HOST_WORKFLOW_CORE if tool_profile() == "core" else HOST_WORKFLOW
     lines += ["", "Workflow:", workflow]
+    if str(args.get("depth") or "standard").lower() == "deep":
+        from ..deep import DEEP_PLAYBOOK, plan_targets, render_plan
+        from .handlers import listed_tools
+
+        # A named target narrows the plan to it (when find_targets ranked it at all).
+        pinned = [t for t in ranked if t.path == target] if args.get("target") else []
+        sess.plans = plan_targets(repo, pinned or ranked)
+        listed = {t["name"] for t in listed_tools()}
+        lines += ["", render_plan(sess.plans, listed), "", DEEP_PLAYBOOK]
     return _text("\n".join(lines))
 
 
@@ -348,7 +368,10 @@ def _call_locked(sess: HostSession, name: str, args: dict[str, Any]) -> dict[str
     except TypeError as e:  # malformed arguments from the client model
         r = ToolResult(False, f"bad arguments for {name}: {e}")
     col.observe(tool_name, args, r.ok, r.data)
-    col.transcript.append({"tool": tool_name, "input": args, "out": {"ok": r.ok}})
+    out: dict[str, Any] = {"ok": r.ok}
+    if r.data and r.data.get("env_error"):
+        out["env_error"] = r.data["env_error"]  # counted by the coverage report
+    col.transcript.append({"tool": tool_name, "input": args, "out": out})
     text = r.content
     if r.data:
         extra = {k: v for k, v in r.data.items() if k not in ("injection",)}
@@ -366,13 +389,17 @@ def finish(args: dict[str, Any]) -> dict[str, Any]:
         sess = _SESSIONS.pop(str(args.get("session") or ""), None)
     if sess is None:
         return _text("unknown or expired session", is_error=True)
+    from ..deep import coverage, render_coverage
+
     with sess.lock:  # wait for an in-flight tool call, then refuse later ones
         sess.closed = True
         result = sess.collector.result()
+        cov = coverage(sess.collector.transcript, sess.plans)
     try:
         job = sess.orch.run(sess.job, agent=_Replay(result))
         out = safe_state_subdir(job.repo_path, "out", job.id)
         paths = sess.orch.report(job, str(out))
+        paths["coverage"] = _write_coverage(str(out), cov, paths.get("markdown"))
     finally:
         _close(sess)
     lines = [
@@ -389,8 +416,23 @@ def finish(args: dict[str, Any]) -> dict[str, Any]:
             lines.append(f"  unproven lead {c.target}: {c.proof_note}")
     if job.warnings:
         lines.append(f"  {len(job.warnings)} injection-like text(s) found in the repo (see report)")
+    lines += render_coverage(cov)
     lines.append("reports: " + ", ".join(f"{k}={v}" for k, v in paths.items()))
     return _text("\n".join(lines))
+
+
+def _write_coverage(out_dir: str, cov: dict[str, Any], markdown: str | None) -> str:
+    """coverage.json next to the reports, and a Coverage section in the Markdown one."""
+    from pathlib import Path
+
+    from ..deep import coverage_markdown
+
+    path = Path(out_dir) / "coverage.json"
+    path.write_text(json.dumps(cov, indent=2), encoding="utf-8")
+    if markdown and Path(markdown).is_file():
+        with open(markdown, "a", encoding="utf-8") as fh:
+            fh.write(coverage_markdown(cov))
+    return str(path)
 
 
 def dispatch(name: str, args: dict[str, Any]) -> dict[str, Any]:

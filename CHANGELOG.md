@@ -6,6 +6,15 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
 ## [Unreleased]
 
 ### Added
+- Deep hunts: `invariex_session_start` with `depth: "deep"` plans, for each of the top
+  code files, the engines that fit it (HTTP request races, isolation, crash points,
+  fault injection, stress, linearizability, simulation, known-bug variants, mined
+  invariants), puts files that handle money, limits or identity first, and flags
+  engines the tool profile hides.
+- Coverage report: every session ends with which planned checks ran, which ran without
+  naming the file, and which did not, plus runs that ended in `ENV_ERROR`. It is in the
+  finish output, in `coverage.json`, and appended to the Markdown report. A file with
+  checks not run is reported as unchecked, not clean.
 - `run_stress` free-threaded mode (`free_threaded=true`): Python tests run on a
   free-threaded CPython (3.13t+, PEP 703) with the GIL forced off, so threads truly run
   in parallel. The baseline runs the same interpreter with the GIL forced on, so

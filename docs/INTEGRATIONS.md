@@ -17,14 +17,14 @@ re-runs every reproduction itself before anything becomes a finding.
 
 | Tool | What it does |
 |------|--------------|
-| `invariex_session_start` | Open a hunt on a repo: returns a session id, the riskiest files and the workflow |
+| `invariex_session_start` | Open a hunt on a repo: returns a session id, the riskiest files and the workflow. `depth: "deep"` adds a per-file check plan |
 | `invariex_find_targets`, `invariex_read_file`, `invariex_grep` | Read the repo (output fenced as untrusted data) |
 | `invariex_write_file`, `invariex_run_differential`, `invariex_check_model_sanity` | Write a model and validate it against the real code |
 | `invariex_run_check` (+ `invariex_run_tlc`, `invariex_run_z3`, `invariex_write_lean`, `invariex_lean_build`) | Look for an interleaving that breaks an invariant |
 | `invariex_scaffold_repro`, `invariex_write_test`, `invariex_run_test` | Prove a lead with a failing test (sandboxed) |
 | `invariex_write_patch` | Propose a fix; verified fail -> pass on finish |
 | `invariex_log_revision` | Spend one unit of the model-revision budget |
-| `invariex_session_finish` | Server re-runs the repro, verifies the fix, writes SARIF/Markdown/codehawk reports |
+| `invariex_session_finish` | Server re-runs the repro, verifies the fix, writes SARIF/Markdown/codehawk reports and `coverage.json` (which planned checks ran) |
 
 Every tool except `invariex_session_start` takes the `session` id.
 

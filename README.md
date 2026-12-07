@@ -201,6 +201,17 @@ schema instead of 33 KB, which the client pays for on every turn). Set
 points, HTTP races, isolation anomalies, simulation, invariant mining), or a comma list
 of tool names. Unlisted tools stay callable by name.
 
+**Deep hunts.** Ask for *"a deep invariex hunt"* (or pass `depth: "deep"` to
+`invariex_session_start`) and the session opens with a check plan: for each of the top
+code files, the engines that fit what it does (HTTP handlers get simultaneous-request
+races, SQL gets isolation checks, fsync/rename gets crash points and fault injection,
+threads get stress and linearizability, every file gets known-bug variants and mined
+invariants). Files that handle money, limits, identity or one-time values are tagged
+`[SECURITY]` and come first. Use it with `INVARIEX_MCP_TOOLS=all`; the plan flags any
+engine the tool profile hides. Every session, deep or not, ends with a coverage report
+(in the finish output, `coverage.json` and the Markdown report) saying which planned
+checks ran, so an unchecked file is reported as unchecked, not clean.
+
 A reproduction you write counts even without a model: if you find the bug by reading
 code and write a failing test, `invariex_session_finish` re-runs it like any other and
 reports it as proven, with "no model" stated next to it.
