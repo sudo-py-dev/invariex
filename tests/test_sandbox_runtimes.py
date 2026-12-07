@@ -93,7 +93,10 @@ def test_run_test_reports_env_error_instead_of_fail(tmp_path):
 
 
 def test_gate_rejects_a_missing_dependency(tmp_path):
-    cmd = f'{sys.executable} -c "raise ModuleNotFoundError(\\"No module named \'zz\'\\")"'
+    # A script file, not `-c`: nested quotes in a -c string break under the Windows shell.
+    script = tmp_path / "missing_dep.py"
+    script.write_text("raise ModuleNotFoundError(\"No module named 'zz'\")\n")
+    cmd = f'"{sys.executable}" "{script}"'
     # An explicit policy: this file opts out of the unsandboxed test default, and macOS
     # and Windows runners have no bubblewrap, so the default would refuse to run at all.
     v = verify_repro(str(tmp_path), cmd, runs=1, policy=NONE)
