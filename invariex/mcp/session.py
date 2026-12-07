@@ -125,6 +125,10 @@ Only a reproduction test that the server re-runs and sees fail becomes a finding
    Keep the test outside the repo's own test tree (e.g. repro/) and run it with
    `-c /dev/null --noconftest -p no:cacheprovider` if the repo's pytest config or
    conftest needs dependencies you do not have. Assert the invariant, not a crash.
+   The finish gate fingerprints the last error line, so keep a server or child
+   process the test starts from writing to the test's output (stdio 'ignore' /
+   DEVNULL). ENV_ERROR means the sandbox could not run the test (see the sandbox
+   environment above); it is never a finding.
 5. FIX (optional)  invariex_write_patch with a minimal unified diff; the server applies
    it to a copy and requires the repro to flip from fail to pass.
 6. FINISH  invariex_session_finish. Report the server's verdicts, not your own.
@@ -256,6 +260,7 @@ def start(args: dict[str, Any]) -> dict[str, Any]:
                 "patches you write will run on this machine with no network or "
                 "filesystem isolation. Only continue on a repo the user trusts."
             )
+        sandbox += "\n" + _environment_lines(repo, settings.sandbox)
     except SandboxUnavailable as e:
         sandbox = (
             f"sandbox: UNAVAILABLE ({e}). Reading and built-in specs work; running "
@@ -277,6 +282,34 @@ def start(args: dict[str, Any]) -> dict[str, Any]:
     workflow = HOST_WORKFLOW_CORE if tool_profile() == "core" else HOST_WORKFLOW
     lines += ["", "Workflow:", workflow]
     return _text("\n".join(lines))
+
+
+def _environment_lines(repo: str, policy: Any) -> str:
+    """What a test will find in the sandbox, so the first run does not fail on setup."""
+    from ..sandbox import environment_report
+
+    try:
+        env = environment_report(repo, policy)
+    except Exception as e:  # a failed probe must not stop the session
+        return f"sandbox environment: not probed ({e})"
+    mounted = ", ".join(f"{p} ({m})" for p, m in env["runtimes"].items()) or "none needed"
+    lines = [
+        (
+            f"sandbox environment: tests run in a throwaway copy at {env['workdir']}, network "
+            "off (loopback works), home directory not mounted. Use repo-relative paths."
+        ),
+        f"  runtimes available inside: {', '.join(env['available']) or 'none found'}",
+        f"  host runtimes mounted read-only: {mounted}",
+        f"  installed dependencies mounted read-only: {', '.join(env['deps']) or 'none'}"
+        + ("" if env["deps"] else " (install them in the repo first if the test needs them)"),
+    ]
+    if env["missing"]:
+        lines.append(
+            f"  NOT reachable inside (on the host only): {', '.join(env['missing'])}. "
+            "Add their install dir to INVARIEX_SANDBOX_RO_BINDS or tests using them will "
+            "end in ENV_ERROR."
+        )
+    return "\n".join(lines)
 
 
 def _get(sid: Any) -> HostSession | None:

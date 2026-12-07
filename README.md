@@ -233,8 +233,15 @@ runs through `invariex.sandbox`:
 Backends: `bwrap` (bubblewrap), `podman`/`docker` (set `INVARIEX_SANDBOX_IMAGE`). With none
 available, invariex **refuses to execute** rather than falling back. To run anyway
 (no isolation, scrubbed env and limits only), pass `--allow-unsandboxed` or set
-`INVARIEX_ALLOW_UNSANDBOXED=1`. Toolchains outside the system paths (e.g. `~/.cargo`)
-can be mounted read-only with `INVARIEX_SANDBOX_RO_BINDS`. Built-in specs are the only
+`INVARIEX_ALLOW_UNSANDBOXED=1`. Runtimes found on your PATH outside the system paths
+(e.g. node under `~/.local` or nvm) are mounted read-only automatically (bwrap; only
+their own install folder, never the home directory, and only the program file when
+that folder holds credentials). Version-manager proxies such as rustup are not: mount
+their toolchain (e.g. `~/.rustup`) with `INVARIEX_SANDBOX_RO_BINDS`. The repo's
+`node_modules` is mounted read-only into `/work`. Turn these off with `INVARIEX_SANDBOX_AUTO_RUNTIMES=0` and
+`INVARIEX_SANDBOX_DEPS=0`; add anything else with `INVARIEX_SANDBOX_RO_BINDS`. A run
+the sandbox could not start (missing program or module) is reported as `ENV_ERROR`
+and never counts as a reproduction. Built-in specs are the only
 Python imported in-process; agent-written modules run in the sandbox.
 
 **Platforms.** invariex runs on Linux, macOS and Windows (CI covers all three).

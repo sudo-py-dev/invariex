@@ -18,6 +18,22 @@ Versions follow semver: patch for fixes, minor for features, major for breaking 
   `CONTRIBUTING.md`.
 
 ### Fixed
+- A reproduction that runs on the host now runs in the sandbox on the first try.
+  Runtimes on PATH outside the system dirs (node under `~/.local` or nvm) are mounted
+  read-only: the install folder when it is a toolchain with no credentials, else only
+  the program. The repo's `node_modules` is mounted read-only into `/work` (the copy
+  leaves it out). Before, such tests died with `node: not found` or
+  `Cannot find module`. Version-manager proxies (rustup, pyenv/asdf shims) are not
+  mounted: without their toolchain home, rustup tries to download one.
+- Tests and docs call `python3`, not `python`, which most Linux systems do not ship.
+- A run the sandbox could not start (exit 126/127, a missing program, Node or Python
+  module, or shared library) is reported as `ENV_ERROR` by `run_test` and rejected by
+  the finish gate. Before, `Cannot find module` (exit 1) looked like a failing test
+  and could have become a finding.
+- `run_test` and the finish gate accept a runner given as a path in the repo
+  (`./scripts/run.sh`), instead of reporting it as not installed.
+- `invariex_session_start` says which runtimes and dependencies a test will find in
+  the sandbox, and which host programs it will not, before any test is written.
 - Security: on Python 3.10.0-3.10.11 (no PEP 706 tar filters) the regression
   benchmark extracted downloaded tarballs with a bare `extractall`, which follows `../`
   paths, absolute paths and links out of the cache. Members are now validated and only
